@@ -26,10 +26,11 @@ commit (GPL-3.0), applies [our patch](../scripts/patches/openhfdib-dem-v1912.pat
 - `HFDIBDEMFoam`: dry rock contact only;
 - `interHFDIBFoam`: water, air, turbulence and moving rocks.
 
-The patch ports the library to v1912 and fixes two problems found here. Valid closed
+The patch ports the library to v1912 and fixes three problems found here. Valid closed
 rocks were rejected because local and global vertex numbers were compared, which made
 rotation inaccurate. Every rock also rebuilt a search tree of the whole mesh, which
-made start-up take minutes.
+made start-up take minutes. Light bodies made the flow diverge, so the force blend now
+depends on density.
 
 ## Generate rock models
 
@@ -81,13 +82,16 @@ size. Landing in that range is **not** validation, for these reasons:
 - Inflow rose at 1 m/s², far faster than a flood or a flume test. Accelerating water
   adds force, and rocks had no time to respond at each speed.
 - Water was still adjusting: discharge varied along the channel by up to about 40%.
-- The mesh is coarser than the 10 cells per rock the plan calls for, and the force test
-  there was already 11% off at 10.
+- The mesh has about 6 cells per rock. In a sphere test the force error was 26% at 5 cells,
+  11% at 10 and 2% at 16. Sixteen here would need about 19 times the cells.
 - Rocks kept a slight jitter after settling, up to 0.2 m/s for the worst few.
   In an earlier run below 0.3 m/s the median rock moved under 1 mm, but one moved 15 mm.
 - The bed is smooth and flat with no filter, toe or edge restraint, so sliding is easier
   than on a real installation.
 - One random pack was run. A different seed would give different numbers.
+
+The movie was made before the force-blend fix. For rock at 2650 kg/m³ the blend is the same,
+except just after a collision, so the run was not repeated.
 
 **Next:** stop the resting jitter, then repeat with stepped, held speeds on two finer meshes.
 

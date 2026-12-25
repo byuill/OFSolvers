@@ -1,0 +1,12 @@
+{
+ "note": "ILLUSTRATIVE ONLY. Traffic, soil shear values and channel size are placeholders, not a survey of any Louisiana canal.",
+ "channel": {"top_width": 60, "depth": 3.7, "side_slope": 3},
+ "vessels": [
+  {"name": "Tug with one barge", "length": 85, "beam": 10.7, "draft": 2.4, "block": 0.88, "speed": 2.6, "passages": 1500},
+  {"name": "Offshore supply vessel", "length": 50, "beam": 11, "draft": 2.8, "block": 0.65, "speed": 3.0, "passages": 1000},
+  {"name": "Crew boat", "length": 35, "beam": 7.5, "draft": 1.8, "block": 0.45, "speed": 4.5, "passages": 2500},
+  {"name": "Shrimp boat", "length": 20, "beam": 6, "draft": 2.0, "block": 0.5, "speed": 3.5, "passages": 1500}
+ ],
+ "soil": {"marsh_erodibility": 0.48, "shear_erodibility": 1e-6, "critical_stress": 0.5, "friction": 0.01, "background_retreat": 0},
+ "spread": {"marsh_erodibility": 0.5, "shear_erodibility": 0.9, "critical_stress": 0.6, "speed": 0.1, "wave_height": 0.35, "waves": 0.3, "traffic": 0.2}
+}

@@ -45,6 +45,16 @@ Viscosity and the box explain only a small part. One resolution was tested, so
 convergence is unknown. The divergence is the added-mass instability of explicit
 coupling. Real rock is dense enough to avoid it in open water, but not in a tight joint.
 
+**Update, same day.** Both problems were followed up:
+
+- *Stability.* The library blended half of each new force with the old one. That is stable
+  only while the blend is below 2/(1 + added mass/body mass). The patch now sets it from the
+  body's density. The 250 and 120 kg/m³ spheres rise smoothly; heavier results are unchanged.
+  Thin gaps and flat floating hulls need a larger `addedMassCoeff` in `HFDIBDEMDict`.
+- *Accuracy.* For 2650 kg/m³ the error falls with refinement: **26%, 11% and 2%** at 5, 10
+  and 16 cells per diameter. Smooth spheres in one short test; angular rocks in turbulent flow
+  may need more.
+
 To change the density, edit `rho` in `constant/HFDIBDEMDict`.
 
 ## 4. Sphere clumps instead of polyhedra

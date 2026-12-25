@@ -1,7 +1,9 @@
 # Plan: free-surface river flow with resolved rock DEM
 
 Status, 24 December 2026: the build tooling (Phase 0) and rock generators (Phase 1) exist,
-and a [riprap demonstration](riprap-patch.md) runs. Phases 2 onward are not started.
+and a [riprap demonstration](riprap-patch.md) runs. Phase 2 is under way:
+force error on a released sphere falls to 2% at 16 cells across, and light bodies are now stable.
+Its friction, restart and scaling tests remain, and Phases 3 onward are not started.
 Earlier scratch tests are in [rock-dem-feasibility](validation/rock-dem-feasibility/README.md).
 
 **Goal.** Simulate open-channel flow with a real water surface, RANS or
@@ -16,7 +18,7 @@ the openHFDIB-DEM library, and stay on OpenFOAM v1912 for now.
 
 | Decision | Choice | Main reason |
 | --- | --- | --- |
-| Rock–fluid coupling | Resolved immersed boundary: rocks span at least 10 cells | Blocks are large relative to the cells needed for the flow. Uplift and torque come from the computed pressure, not a drag formula |
+| Rock–fluid coupling | Resolved immersed boundary: rocks span at least 10 cells, preferably 16 | Blocks are large relative to the cells needed for the flow. Uplift and torque come from the computed pressure, not a drag formula |
 | Rock shape and contact | Polyhedra from STL, via openHFDIB-DEM | Flat joint faces stay flat. Sphere clumps gave up to twice the intended friction on aligned faces |
 | Free surface | VOF, as in `sedimentInterFoam` | Already used and tested here |
 | Turbulence | k-ω SST for spin-up and screening; SST-DDES/IDDES for rock loads; WALE LES at flume scale | All are in v1912. Rock motion is triggered by pressure peaks that RANS averages out |
@@ -35,7 +37,7 @@ weakest exactly where riprap and bedrock need accuracy.
 | Moving angular solids | No: `bedloadDemPimpleFoam` is spheres, rigid lid, box channel | Yes | Port done in scratch |
 | Rock contact | Spheres | Polyhedra, volume-overlap contact | Verify friction and stacking |
 | Turbulence at rock surfaces | – | **None**; all shipped cases are laminar | **Write** |
-| Added-mass-stable coupling | – | Marked "under construction", switched off | **Write** |
+| Added-mass-stable coupling | – | Unstable for light bodies; **fixed in our patch** | Test tight joints |
 | Water pressure in thin joints | – | – | **Write** |
 | Rock and bedrock geometry | Simple obstacles, terrain import | Example STLs | **Write** |
 | Restart, budgets, QA | Strong conventions | Partial | Extend |

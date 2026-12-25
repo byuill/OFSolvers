@@ -36,9 +36,27 @@ def corners(folder):
     return [read_stl(p) for p in sorted(folder.glob('*.stl'))]
 
 
+def light_sphere(work):
+    """A submerged 250 kg/m3 sphere: explicit force coupling used to diverge."""
+    case = work / 'light-sphere'
+    shutil.copytree(ROOT / 'docs/validation/rock-dem-feasibility/cases/submerged-sphere', case)
+    for path, old, new in (('system/blockMeshDict', r'\(50 60 50\)', '(25 30 25)'), ('system/controlDict', r'endTime +[\d.]+;', 'endTime 0.0108;'),
+                           ('constant/HFDIBDEMDict', r'(rho +rho \[[^]]*\]) [\d.]+;', r'\1 250;')):
+        text, count = re.subn(old, new, (case / path).read_text())
+        assert count == 1, f'{path} changed; update this check'
+        (case / path).write_text(text)
+    run(case, 'blockMesh')
+    run(case, 'setFields')
+    log = run(case, 'interHFDIBFoam')
+    speed = [float(v) for v in re.findall(r'linear velocity +: \(\S+ (\S+) ', log)]
+    assert all(b >= a for a, b in zip(speed[2:], speed[3:])) and .02 < speed[-1] < .106, 'Light sphere did not rise smoothly'
+    print(f'PASS light body: stable rise, {speed[-1]:.3f} m/s')
+
+
 def main():
     work = Path(tempfile.mkdtemp(prefix='ofsolvers-rock-'))
     print('Cases:', work)
+    light_sphere(work)
     write_model(work / 'model', RECIPE)
     s = Settings(length=.24, height=.12, depth=.08, cell=.005, start_speed=.2, spinup_time=.03, end_speed=.3,
                  ramp_time=.03, end_time=.03, write_interval=.01, ranks=2)

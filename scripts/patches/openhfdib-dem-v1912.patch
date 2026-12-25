@@ -154,6 +154,71 @@ index 4d416a8..9923392 100644
  
  #include "addModel.H"
  
+diff --git a/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.C b/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.C
+index e2b5912..66f4b0a 100644
+--- a/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.C
++++ b/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.C
+@@ -50,6 +50,8 @@ namespace Foam
+ 
+ // Constructors ----------------------------------------------------
+ 
++scalar fluidSolidCoupling::addedMassCoeff_(1.0);
++
+ fluidSolidCoupling::fluidSolidCoupling
+ (
+     const fvMesh& mesh,
+diff --git a/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.H b/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.H
+index 8ce8f74..d51df7f 100644
+--- a/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.H
++++ b/src/HFDIBDEM/fluidSolidCoupling/fluidSolidCoupling.H
+@@ -90,8 +90,18 @@ class fluidSolidCoupling
+     scalar couplingHistCoef_;
+     dimensionedScalar rhoF_;
+ 
++    // v1912 port: water moved by an accelerating body, as a multiple of
++    // the water it displaces. 1 covers compact rocks in open water; thin
++    // gaps and flat floating hulls need more.
++    static scalar addedMassCoeff_;
++
+     public:
+ 
++    static void setAddedMassCoeff(const scalar c)
++    {
++        addedMassCoeff_ = c;
++    }
++
+     // Constructors -----------------------------------------------
+ 
+     fluidSolidCoupling
+diff --git a/src/HFDIBDEM/fluidSolidCoupling/ibCoupling.C b/src/HFDIBDEM/fluidSolidCoupling/ibCoupling.C
+index ed8c48f..9fef6f7 100644
+--- a/src/HFDIBDEM/fluidSolidCoupling/ibCoupling.C
++++ b/src/HFDIBDEM/fluidSolidCoupling/ibCoupling.C
+@@ -394,6 +394,15 @@ void ibCoupling::updateCouplingTail
+ 
+     FAddedl *= rhoF.value()/rhoS;
+ 
++    // Blending the lagged fluid force with weight w is stable only while
++    // w < 2/(1 + added mass/body mass). w = m/(m + added mass) always is.
++    // The former fixed floor of 0.5 diverged for light bodies.
++    couplingHistCoef = min
++    (
++        scalar(0.5),
++        1.0/(1.0 + addedMassCoeff_*rhoF.value()/rhoS)
++    );
++
+     FCoupling = couplingHistCoef*forces(FVl, TAl) + (1.0-couplingHistCoef)*FCouplingOld;
+ 
+     if (ctx.applyAddedMass)
+@@ -412,8 +421,6 @@ void ibCoupling::updateCouplingTail
+         InfoH << iB_Info << "-- body " << bodyIdStr_ << " scld coupling force: " << FCoupling.F << " scld coupling torque: " << FCoupling.T << endl;
+     }
+ 
+-    couplingHistCoef = max(couplingHistCoef*0.95, 0.5);
+-
+     InfoH << iB_Info << "-- body " << bodyIdStr_ << " coupling coefficient: " << couplingHistCoef << endl;
+ }
+ 
 diff --git a/src/HFDIBDEM/geomModels/createBodyConnectivity.C b/src/HFDIBDEM/geomModels/createBodyConnectivity.C
 index 7775337..c4bf8df 100644
 --- a/src/HFDIBDEM/geomModels/createBodyConnectivity.C
@@ -315,10 +380,22 @@ index 5d87d13..790724c 100644
                      if
                      (
 diff --git a/src/HFDIBDEM/openHFDIBDEM.C b/src/HFDIBDEM/openHFDIBDEM.C
-index eb95b35..7cf8c86 100644
+index eb95b35..b9adbb9 100644
 --- a/src/HFDIBDEM/openHFDIBDEM.C
 +++ b/src/HFDIBDEM/openHFDIBDEM.C
-@@ -906,7 +906,7 @@ void openHFDIBDEM::updateSurface
+@@ -228,6 +228,11 @@ recordSimulation_(readBool(HFDIBDEMDict_.lookup("recordSimulation")))
+         }
+     }
+ 
++    fluidSolidCoupling::setAddedMassCoeff
++    (
++        HFDIBDEMDict_.lookupOrDefault<scalar>("addedMassCoeff", 1.0)
++    );
++
+     if(demDic.found("LcCoeff"))
+     {
+         contactModelInfo::setLcCoeff(readScalar(demDic.lookup("LcCoeff")));
+@@ -906,7 +911,7 @@ void openHFDIBDEM::updateSurface
  {
      updateSurface(surfaceThreshold, body, surface);
      surfaceF = fvc::interpolate(surface);
