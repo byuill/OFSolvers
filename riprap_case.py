@@ -20,16 +20,19 @@ from rock_models import read_stl, require
 
 @dataclass
 class Settings:
-    length: float = .64
-    height: float = .24
-    depth: float = .14
+    length: float = .66
+    height: float = .20
+    depth: float = .12
     cell: float = .004
+    # Still water, start_speed at start_time, then end_speed at ramp_time.
+    # An impulsive start would throw the rocks downstream.
     start_speed: float = .3
+    start_time: float = .3
     end_speed: float = 1.3
-    ramp_time: float = 1.6
-    end_time: float = 2.
+    ramp_time: float = 1.3
+    end_time: float = 1.5
     write_interval: float = .02
-    young: float = 1e7
+    young: float = 5e7
     friction: float = .6
     restitution: float = .3
     dem_step: float = .5            # fraction of the estimated stable contact step
@@ -228,7 +231,7 @@ def settle_case(case, model, previous=None, settings=Settings()):
 def flow_case(case, model, previous, settings=Settings()):
     s = settings
     require(0 < s.depth < s.height and s.cell > 0 and s.end_speed >= s.start_speed > 0
-            and 0 < s.ramp_time <= s.end_time, 'Check depth, height, cell size, speeds and times')
+            and 0 < s.start_time < s.ramp_time <= s.end_time, 'Check depth, height, cell size, speeds and times')
     case, manifest, names = prepare(case, model, previous)
     _, _, y0, y1 = manifest['recipe']['patch']
     top = max(read_stl(case / 'constant/triSurface' / f'{n}.stl')[..., 2].max() for n in names)
@@ -264,8 +267,8 @@ sigma 0.07;'''),
 regions ( boxToCell {{ box (-1 -1 -1) (10 10 {s.depth:g}); fieldValues ( volScalarFieldValue alpha.water 1 ); }} );'''),
                  'system/fvOptions': foam('fvOptions', ''),
                  'system/controlDict': control('interHFDIBFoam', s.end_time, 1e-4, s.write_interval, 'yes'),
-                 '0/U': field('U', '[0 1 -1 0 0 0 0]', speed, dict(
-                     inlet=f'type uniformFixedValue; uniformValue table ((0 {speed}) ({s.ramp_time:g} {end}) (1e3 {end})); value uniform {speed};',
+                 '0/U': field('U', '[0 1 -1 0 0 0 0]', '(0 0 0)', dict(
+                     inlet=f'type uniformFixedValue; uniformValue table ((0 (0 0 0)) ({s.start_time:g} {speed}) ({s.ramp_time:g} {end}) (1e3 {end})); value uniform (0 0 0);',
                      outlet='type inletOutlet; inletValue uniform (0 0 0); value uniform (0 0 0);', bed='type noSlip;',
                      sides='type slip;', top='type pressureInletOutletVelocity; value uniform (0 0 0);'), 'volVectorField'),
                  '0/alpha.water': field('alpha.water', '[0 0 0 0 0 0 0]', 0, {**zero,

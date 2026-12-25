@@ -211,7 +211,7 @@ version 3. Keep its notices and distribute the combined solver under GPL-3.0.
 Phase 0 and Phase 1 can proceed together:
 
 1. `scripts/build-rock-backend.sh`, modeled on `build-dem-backend.sh`, using the
-   [tested patch](validation/rock-dem-feasibility/openhfdib-dem-v1912.patch).
+   [tested patch](../scripts/patches/openhfdib-dem-v1912.patch).
 2. Native CI on `ubuntu-24.04`, whose package archive carries v1912 and its source.
 3. `rock_models.py` with one riprap and one bedrock recipe, plus tests.
 4. Tutorial cases for both, running on a laptop at coarse resolution.

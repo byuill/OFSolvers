@@ -1,0 +1,27 @@
+#!/bin/bash
+# Generate, settle and flood the small riprap patch. Two cores: a few hours.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/../.." && pwd)
+out=${1:?Usage: tutorials/riprapPatch/Allrun /absolute/new/folder [riprap_case.py flow options]}
+shift
+case "$out" in /*) ;; *) echo 'Use an absolute folder.' >&2; exit 1;; esac
+[ ! -e "$out" ] || { echo 'Choose a new folder; existing results are protected.' >&2; exit 1; }
+command -v interHFDIBFoam >/dev/null || { echo 'Build the rock solvers first; see docs/riprap-patch.md.' >&2; exit 1; }
+python=${PYTHON:-python3}
+mkdir -p "$out"
+run() {
+    local case=$1 solver=$2; cd "$case"
+    blockMesh > log.blockMesh 2>&1
+    checkMesh > log.checkMesh 2>&1; grep -q 'Mesh OK' log.checkMesh
+    [ "$solver" != interHFDIBFoam ] || setFields > log.setFields 2>&1
+    decomposePar > log.decomposePar 2>&1
+    mpirun -np "$(awk '/numberOfSubdomains/{print $2+0}' system/decomposeParDict)" ${MPI_ARGS:-} "$solver" -parallel > "log.$solver" 2>&1
+    cd "$out"
+}
+"$python" "$here/rock_models.py" "$here/rock_library/recipes/riprap-patch.json" "$out/model"
+# Softer contacts absorb the drop; the slump stages use the flow stiffness.
+"$python" "$here/riprap_case.py" settle "$out/model" "$out/drop" --young 1e7;                       run "$out/drop" HFDIBDEMFoam
+"$python" "$here/riprap_case.py" settle "$out/model" "$out/slump1" --from "$out/drop";               run "$out/slump1" HFDIBDEMFoam
+"$python" "$here/riprap_case.py" settle "$out/model" "$out/slump2" --from "$out/slump1";             run "$out/slump2" HFDIBDEMFoam
+"$python" "$here/riprap_case.py" flow "$out/model" "$out/flow" --from "$out/slump2" "$@";            run "$out/flow" interHFDIBFoam
+echo "Done. Movie: python visualize_riprap.py $out/flow --output riprap.mp4"

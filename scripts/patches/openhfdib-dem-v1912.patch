@@ -1,16 +1,18 @@
-diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/Make/options b/applications/solvers/multiphase/interHFDIBFoam/Make/options
---- a/applications/solvers/multiphase/interHFDIBFoam/Make/options	2026-12-24 20:21:22.372159446 -0600
-+++ b/applications/solvers/multiphase/interHFDIBFoam/Make/options	2026-12-24 20:22:00.760799291 -0600
+diff --git a/applications/solvers/multiphase/interHFDIBFoam/Make/options b/applications/solvers/multiphase/interHFDIBFoam/Make/options
+index a4bd473..1a9ec75 100644
+--- a/applications/solvers/multiphase/interHFDIBFoam/Make/options
++++ b/applications/solvers/multiphase/interHFDIBFoam/Make/options
 @@ -1,7 +1,5 @@
- EXE_INC = \
+-EXE_INC = \
 -    -I../VoFHFDIB \
 -    -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/incompressibleInterPhaseTransportModel/lnInclude \
 -    -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/VoFphaseIncompressibleTurbulenceModels/lnInclude \
++EXE_INC = -std=c++14 \
 +    -I$(FOAM_SOLVERS)/multiphase/VoF -I$(LIB_SRC)/surfMesh/lnInclude -I$(LIB_SRC)/fileFormats/lnInclude -I$(LIB_SRC)/dynamicMesh/lnInclude -I$(LIB_SRC)/mesh/blockMesh/lnInclude \
      -I$(LIB_SRC)/finiteVolume/lnInclude \
      -I$(LIB_SRC)/meshTools/lnInclude \
      -I$(LIB_SRC)/sampling/lnInclude \
-@@ -12,9 +10,7 @@
+@@ -12,9 +10,7 @@ EXE_INC = \
      -I$(LIB_SRC)/transportModels/twoPhaseMixture/lnInclude \
      -I$(LIB_SRC)/TurbulenceModels/turbulenceModels/lnInclude \
      -I$(LIB_SRC)/TurbulenceModels/incompressible/lnInclude \
@@ -20,7 +22,7 @@ diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/Make/options b/applic
      -I../../../../src/HFDIBDEM/lnInclude
  
  EXE_LIBS = \
-@@ -30,7 +26,5 @@
+@@ -30,7 +26,5 @@ EXE_LIBS = \
      -lturbulenceModels \
      -lincompressibleTurbulenceModels \
      -lwaveModels \
@@ -29,10 +31,11 @@ diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/Make/options b/applic
      -L$(FOAM_USER_LIBBIN) \
 -    -lHFDIBDEM
 +    -lHFDIBDEM -lsurfMesh
-diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/createFields.H b/applications/solvers/multiphase/interHFDIBFoam/createFields.H
---- a/applications/solvers/multiphase/interHFDIBFoam/createFields.H	2026-12-24 20:21:22.374143589 -0600
-+++ b/applications/solvers/multiphase/interHFDIBFoam/createFields.H	2026-12-24 20:21:22.380628538 -0600
-@@ -178,17 +178,9 @@
+diff --git a/applications/solvers/multiphase/interHFDIBFoam/createFields.H b/applications/solvers/multiphase/interHFDIBFoam/createFields.H
+index ff29c7d..6bd8d56 100644
+--- a/applications/solvers/multiphase/interHFDIBFoam/createFields.H
++++ b/applications/solvers/multiphase/interHFDIBFoam/createFields.H
+@@ -178,17 +178,9 @@ volVectorField fDragVisc
      f
  );
  
@@ -52,10 +55,11 @@ diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/createFields.H b/appl
  );
  
  #include "readGravitationalAcceleration.H"
-diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C b/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C
---- a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C	2026-12-24 20:21:22.375603769 -0600
-+++ b/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C	2026-12-24 20:21:22.389255172 -0600
-@@ -66,7 +66,6 @@
+diff --git a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C b/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C
+index a3d86b9..9f355e2 100644
+--- a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C
++++ b/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C
+@@ -66,7 +66,6 @@ Description
  #include "CrankNicolsonDdtScheme.H"
  #include "subCycle.H"
  #include "immiscibleIncompressibleTwoPhaseMixture.H"
@@ -63,9 +67,10 @@ diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C b/ap
  #include "turbulentTransportModel.H"
  #include "pimpleControl.H"
  #include "fvOptions.H"
-diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H b/applications/solvers/multiphase/interHFDIBFoam/pEqn.H
---- a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H	2026-12-24 20:21:22.376268406 -0600
-+++ b/applications/solvers/multiphase/interHFDIBFoam/pEqn.H	2026-12-24 20:21:22.389514983 -0600
+diff --git a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H b/applications/solvers/multiphase/interHFDIBFoam/pEqn.H
+index 2c0de69..4ae3aef 100644
+--- a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H
++++ b/applications/solvers/multiphase/interHFDIBFoam/pEqn.H
 @@ -54,7 +54,7 @@
      
          p_rghEqn.setReference(pRefCell, getRefCellValue(p_rgh, pRefCell));
@@ -82,10 +87,34 @@ diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H b/applications
 -HFDIBDEM.interpolateIB(U,Ui,lambda);
 \ No newline at end of file
 +HFDIBDEM.interpolateIB(U,Ui,lambda);
-diff -ruN a/src/HFDIBDEM/Make/options b/src/HFDIBDEM/Make/options
---- a/src/HFDIBDEM/Make/options	2026-12-24 20:21:21.656934637 -0600
-+++ b/src/HFDIBDEM/Make/options	2026-12-24 20:21:22.220534652 -0600
-@@ -4,7 +4,7 @@
+diff --git a/applications/solvers/pureDEM/HFDIBDEMFoam/Make/options b/applications/solvers/pureDEM/HFDIBDEMFoam/Make/options
+index 73bc557..2e6b1a9 100644
+--- a/applications/solvers/pureDEM/HFDIBDEMFoam/Make/options
++++ b/applications/solvers/pureDEM/HFDIBDEMFoam/Make/options
+@@ -1,4 +1,4 @@
+-EXE_INC = \
++EXE_INC = -std=c++14 \
+     -I$(LIB_SRC)/transportModels \
+     -I$(LIB_SRC)/transportModels/transportModel \
+     -I$(LIB_SRC)/transportModels/singlePhaseTransportModel \
+@@ -7,7 +7,7 @@ EXE_INC = \
+     -I$(LIB_SRC)/dynamicMesh/lnInclude \
+     -I$(LIB_SRC)/meshTools/lnInclude \
+     -I$(LIB_SRC)/fvOptions/lnInclude \
+-    -I$(LIB_SRC)/triSurface/lnInclude \
++    -I$(LIB_SRC)/surfMesh/lnInclude -I$(LIB_SRC)/fileFormats/lnInclude -I$(LIB_SRC)/mesh/blockMesh/lnInclude \
+     -I$(LIB_SRC)/sampling/lnInclude \
+     -I../../../../src/HFDIBDEM/lnInclude
+ 
+diff --git a/src/HFDIBDEM/Make/options b/src/HFDIBDEM/Make/options
+index d4b37f6..2717ce2 100644
+--- a/src/HFDIBDEM/Make/options
++++ b/src/HFDIBDEM/Make/options
+@@ -1,10 +1,10 @@
+-EXE_INC = \
++EXE_INC = -std=c++14 \
+     -I$(LIB_SRC)/dynamicMesh/lnInclude \
+     -I$(LIB_SRC)/meshTools/lnInclude \
      -I$(LIB_SRC)/finiteVolume/lnInclude \
      -I$(LIB_SRC)/mesh/blockMesh/lnInclude \
      -I$(MPI_ARCH_PATH)/include \
@@ -94,16 +123,17 @@ diff -ruN a/src/HFDIBDEM/Make/options b/src/HFDIBDEM/Make/options
  
  
  LIB_LIBS = \
-@@ -12,4 +12,4 @@
+@@ -12,4 +12,4 @@ LIB_LIBS = \
      -ltopoChangerFvMesh \
      -ldynamicMesh \
      -lmeshTools \
 -    -lblockMesh
 +    -lblockMesh -lsurfMesh -lfileFormats -lfiniteVolume
-diff -ruN a/src/HFDIBDEM/addModels/addModelDistribution.C b/src/HFDIBDEM/addModels/addModelDistribution.C
---- a/src/HFDIBDEM/addModels/addModelDistribution.C	2026-12-24 20:21:22.169802233 -0600
-+++ b/src/HFDIBDEM/addModels/addModelDistribution.C	2026-12-24 20:21:22.278835905 -0600
-@@ -166,7 +166,7 @@
+diff --git a/src/HFDIBDEM/addModels/addModelDistribution.C b/src/HFDIBDEM/addModels/addModelDistribution.C
+index ecd336f..ee17317 100644
+--- a/src/HFDIBDEM/addModels/addModelDistribution.C
++++ b/src/HFDIBDEM/addModels/addModelDistribution.C
+@@ -166,7 +166,7 @@ void addModelDistribution::init()
      }
  
      Pstream::gatherList(procZoneVols, 0);
@@ -112,10 +142,11 @@ diff -ruN a/src/HFDIBDEM/addModels/addModelDistribution.C b/src/HFDIBDEM/addMode
  
  
      scalar zoneVol(0);
-diff -ruN a/src/HFDIBDEM/addModels/addModelOnceFromFile.H b/src/HFDIBDEM/addModels/addModelOnceFromFile.H
---- a/src/HFDIBDEM/addModels/addModelOnceFromFile.H	2026-12-24 20:21:22.170496794 -0600
-+++ b/src/HFDIBDEM/addModels/addModelOnceFromFile.H	2026-12-24 20:21:22.278688828 -0600
-@@ -39,6 +39,7 @@
+diff --git a/src/HFDIBDEM/addModels/addModelOnceFromFile.H b/src/HFDIBDEM/addModels/addModelOnceFromFile.H
+index 4d416a8..9923392 100644
+--- a/src/HFDIBDEM/addModels/addModelOnceFromFile.H
++++ b/src/HFDIBDEM/addModels/addModelOnceFromFile.H
+@@ -39,6 +39,7 @@ Contributors
  
  #ifndef addModelOnceFromFile_H
  #define addModelOnceFromFile_H
@@ -123,10 +154,37 @@ diff -ruN a/src/HFDIBDEM/addModels/addModelOnceFromFile.H b/src/HFDIBDEM/addMode
  
  #include "addModel.H"
  
-diff -ruN a/src/HFDIBDEM/geomModels/createBodyConnectivity.C b/src/HFDIBDEM/geomModels/createBodyConnectivity.C
---- a/src/HFDIBDEM/geomModels/createBodyConnectivity.C	2026-12-24 20:21:22.178533281 -0600
-+++ b/src/HFDIBDEM/geomModels/createBodyConnectivity.C	2026-12-24 20:21:22.287547438 -0600
-@@ -1163,7 +1163,7 @@
+diff --git a/src/HFDIBDEM/geomModels/createBodyConnectivity.C b/src/HFDIBDEM/geomModels/createBodyConnectivity.C
+index 7775337..c4bf8df 100644
+--- a/src/HFDIBDEM/geomModels/createBodyConnectivity.C
++++ b/src/HFDIBDEM/geomModels/createBodyConnectivity.C
+@@ -101,14 +101,8 @@ label geomModel::resolveSeed
+     }
+ 
+     // 2. cold path: rank-local findCell on the body points.
+-    // cell-search engine is cached: constructing a meshSearch builds a
+-    // full cell octree, which must not happen on every creation call
+-    if (!cellSearchEng_.valid())
+-    {
+-        cellSearchEng_.reset(new meshSearch(mesh_));
+-    }
+-    meshSearch& searchEng(cellSearchEng_());
+-
++    // v1912 port: polyMesh keeps one cell octree for all bodies and drops
++    // it on topology change. One meshSearch per body cost ~1 s per rock.
+     pointField candidates(1, getCoM());
+     {
+         const pointField bodyPoints(getBodyPoints());
+@@ -125,7 +119,7 @@ label geomModel::resolveSeed
+ 
+     forAll(candidates, pI)
+     {
+-        label hit(searchEng.findCell(candidates[pI]));
++        label hit(mesh_.findCell(candidates[pI], polyMesh::CELL_TETS));
+         if (hit != -1
+             && evaluateLambda(hit, cellPoints, verticesStatus, centerInside)
+                 > SMALL)
+@@ -1163,7 +1157,7 @@ bool geomModel::createImmersedBodyConnectivity
  
      // ---- owner determination (as in nonConvexBody legacy) ----
      Pstream::gatherList(ibPartialVolume_, 0);
@@ -135,10 +193,11 @@ diff -ruN a/src/HFDIBDEM/geomModels/createBodyConnectivity.C b/src/HFDIBDEM/geom
      for (label i = 0; i < ibPartialVolume_.size(); i++)
      {
          if (ibPartialVolume_[i] == max(ibPartialVolume_))
-diff -ruN a/src/HFDIBDEM/geomModels/geomModel.H b/src/HFDIBDEM/geomModels/geomModel.H
---- a/src/HFDIBDEM/geomModels/geomModel.H	2026-12-24 20:21:22.178881971 -0600
-+++ b/src/HFDIBDEM/geomModels/geomModel.H	2026-12-24 20:21:22.284151469 -0600
-@@ -488,7 +488,7 @@
+diff --git a/src/HFDIBDEM/geomModels/geomModel.H b/src/HFDIBDEM/geomModels/geomModel.H
+index adee52f..7e20dcd 100644
+--- a/src/HFDIBDEM/geomModels/geomModel.H
++++ b/src/HFDIBDEM/geomModels/geomModel.H
+@@ -488,7 +488,7 @@ namespace Foam
          virtual void setOwner()
          {
              Pstream::gatherList(ibPartialVolume_, 0);
@@ -147,10 +206,11 @@ diff -ruN a/src/HFDIBDEM/geomModels/geomModel.H b/src/HFDIBDEM/geomModels/geomMo
              for (label i = 0; i < ibPartialVolume_.size(); i++)
              {
                  if (ibPartialVolume_[i] == max(ibPartialVolume_))
-diff -ruN a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C b/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C
---- a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C	2026-12-24 20:21:22.179372303 -0600
-+++ b/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C	2026-12-24 20:21:22.285219486 -0600
-@@ -184,7 +184,7 @@
+diff --git a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C b/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C
+index 85bcf80..258c44e 100644
+--- a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C
++++ b/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C
+@@ -184,7 +184,7 @@ void sphereBody::createImmersedBodyLegacy
                                  label iFace = cPatch.whichFace(faceI);
  
                                  // save to send
@@ -159,10 +219,11 @@ diff -ruN a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C b/src/HFDIBDEM/geomM
                                  neighboursToSend()[iProc].append(iFace);
                              }
                          }
-diff -ruN a/src/HFDIBDEM/geomModels/stlBased/convexBody.C b/src/HFDIBDEM/geomModels/stlBased/convexBody.C
---- a/src/HFDIBDEM/geomModels/stlBased/convexBody.C	2026-12-24 20:21:22.179598846 -0600
-+++ b/src/HFDIBDEM/geomModels/stlBased/convexBody.C	2026-12-24 20:21:22.287392664 -0600
-@@ -184,7 +184,7 @@
+diff --git a/src/HFDIBDEM/geomModels/stlBased/convexBody.C b/src/HFDIBDEM/geomModels/stlBased/convexBody.C
+index eae43f0..623ded8 100644
+--- a/src/HFDIBDEM/geomModels/stlBased/convexBody.C
++++ b/src/HFDIBDEM/geomModels/stlBased/convexBody.C
+@@ -184,7 +184,7 @@ void convexBody::createImmersedBodyLegacy
                                  label iFace = cPatch.whichFace(faceI);
  
                                  // save to send
@@ -171,10 +232,11 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/convexBody.C b/src/HFDIBDEM/geomMod
                                  neighboursToSend()[iProc].append(iFace);
                              }
                          }
-diff -ruN a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C
---- a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C	2026-12-24 20:21:22.180253626 -0600
-+++ b/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C	2026-12-24 20:21:22.286567205 -0600
-@@ -133,7 +133,7 @@
+diff --git a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C
+index 6fc0b8c..49c8b46 100644
+--- a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C
++++ b/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C
+@@ -133,7 +133,7 @@ void nonConvexBody::createImmersedBodyLegacy
      // of the ranks). The reduce is hoisted out of the condition because
      // "or" short-circuits: ranks with a non-empty frontier would skip
      // the collective while empty-frontier ranks enter it.
@@ -183,7 +245,7 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geom
      while ((nextSize > 0 or not anyInsideBB) && iterCount < iterMax)
      {
          iterCount++;
-@@ -197,7 +197,7 @@
+@@ -197,7 +197,7 @@ void nonConvexBody::createImmersedBodyLegacy
                          label iFace = cPatch.whichFace(faceI);
  
                          // save to send
@@ -192,7 +254,7 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geom
                          neighboursToSend()[iProc].append(iFace);
                      }
                  }
-@@ -274,7 +274,7 @@
+@@ -274,7 +274,7 @@ void nonConvexBody::createImmersedBodyLegacy
          // check if all processors finished
          nextSize = nextToCheck.size();
          reduce(nextSize, maxOp<label>());
@@ -201,7 +263,7 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geom
      }
  
      // get cell centers inside the body bounding box
-@@ -362,7 +362,7 @@
+@@ -362,7 +362,7 @@ void nonConvexBody::createImmersedBodyLegacy
  
      // gather partial volume from other processors
      Pstream::gatherList(ibPartialVolume_, 0);
@@ -210,10 +272,11 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geom
  
      for (label i = 0; i < ibPartialVolume_.size(); i++)
      {
-diff -ruN a/src/HFDIBDEM/geomModels/stlBased/stlBased.C b/src/HFDIBDEM/geomModels/stlBased/stlBased.C
---- a/src/HFDIBDEM/geomModels/stlBased/stlBased.C	2026-12-24 20:21:22.180538366 -0600
-+++ b/src/HFDIBDEM/geomModels/stlBased/stlBased.C	2026-12-24 20:21:22.286925519 -0600
-@@ -1234,14 +1234,7 @@
+diff --git a/src/HFDIBDEM/geomModels/stlBased/stlBased.C b/src/HFDIBDEM/geomModels/stlBased/stlBased.C
+index f290b0e..654b05d 100644
+--- a/src/HFDIBDEM/geomModels/stlBased/stlBased.C
++++ b/src/HFDIBDEM/geomModels/stlBased/stlBased.C
+@@ -1234,14 +1234,7 @@ void stlBased::spatialSplit
          // bottom-up prune: if the subtree's leaf-box union does
          // not improve on this node's own box, collapse it - the
          // boxes only tile the node box without tightening
@@ -229,10 +292,20 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/stlBased.C b/src/HFDIBDEM/geomModel
  
          if
          (
-diff -ruN a/src/HFDIBDEM/geomModels/stlBased/stlBased.H b/src/HFDIBDEM/geomModels/stlBased/stlBased.H
---- a/src/HFDIBDEM/geomModels/stlBased/stlBased.H	2026-12-24 20:21:22.180653239 -0600
-+++ b/src/HFDIBDEM/geomModels/stlBased/stlBased.H	2026-12-24 20:21:22.287277133 -0600
-@@ -418,7 +418,7 @@
+diff --git a/src/HFDIBDEM/geomModels/stlBased/stlBased.H b/src/HFDIBDEM/geomModels/stlBased/stlBased.H
+index 5d87d13..790724c 100644
+--- a/src/HFDIBDEM/geomModels/stlBased/stlBased.H
++++ b/src/HFDIBDEM/geomModels/stlBased/stlBased.H
+@@ -405,7 +405,7 @@ namespace Foam
+                 bool firstDirection(true);
+                 forAll(edgeFaces[edgeI], adjacentI)
+                 {
+-                    const triFace& face(surf[edgeFaces[edgeI][adjacentI]]);
++                    const triFace& face(surf.localFaces()[edgeFaces[edgeI][adjacentI]]);
+                     const label localVertex
+                     (
+                         face.which(edges[edgeI].start())
+@@ -418,7 +418,7 @@ namespace Foam
  
                      const bool direction
                      (
@@ -241,10 +314,11 @@ diff -ruN a/src/HFDIBDEM/geomModels/stlBased/stlBased.H b/src/HFDIBDEM/geomModel
                      );
                      if
                      (
-diff -ruN a/src/HFDIBDEM/openHFDIBDEM.C b/src/HFDIBDEM/openHFDIBDEM.C
---- a/src/HFDIBDEM/openHFDIBDEM.C	2026-12-24 20:21:22.183118461 -0600
-+++ b/src/HFDIBDEM/openHFDIBDEM.C	2026-12-24 20:21:22.194560763 -0600
-@@ -906,7 +906,7 @@
+diff --git a/src/HFDIBDEM/openHFDIBDEM.C b/src/HFDIBDEM/openHFDIBDEM.C
+index eb95b35..7cf8c86 100644
+--- a/src/HFDIBDEM/openHFDIBDEM.C
++++ b/src/HFDIBDEM/openHFDIBDEM.C
+@@ -906,7 +906,7 @@ void openHFDIBDEM::updateSurface
  {
      updateSurface(surfaceThreshold, body, surface);
      surfaceF = fvc::interpolate(surface);
@@ -253,9 +327,11 @@ diff -ruN a/src/HFDIBDEM/openHFDIBDEM.C b/src/HFDIBDEM/openHFDIBDEM.C
  }
  //---------------------------------------------------------------------------//
  void openHFDIBDEM::updateGlobalFluidDensity(
-diff -ruN a/src/HFDIBDEM/surfacePatch.H b/src/HFDIBDEM/surfacePatch.H
---- a/src/HFDIBDEM/surfacePatch.H	2026-12-24 20:21:22.184894081 -0600
-+++ b/src/HFDIBDEM/surfacePatch.H	1969-12-31 18:00:00.000000000 -0600
+diff --git a/src/HFDIBDEM/surfacePatch.H b/src/HFDIBDEM/surfacePatch.H
+deleted file mode 100644
+index fedbe61..0000000
+--- a/src/HFDIBDEM/surfacePatch.H
++++ /dev/null
 @@ -1,212 +0,0 @@
 -/*---------------------------------------------------------------------------*\
 -  =========                 |
@@ -469,9 +545,11 @@ diff -ruN a/src/HFDIBDEM/surfacePatch.H b/src/HFDIBDEM/surfacePatch.H
 -#endif
 -
 -// ************************************************************************* //
-diff -ruN a/src/HFDIBDEM/surfacePatchList.H b/src/HFDIBDEM/surfacePatchList.H
---- a/src/HFDIBDEM/surfacePatchList.H	2026-12-24 20:21:22.185015881 -0600
-+++ b/src/HFDIBDEM/surfacePatchList.H	1969-12-31 18:00:00.000000000 -0600
+diff --git a/src/HFDIBDEM/surfacePatchList.H b/src/HFDIBDEM/surfacePatchList.H
+deleted file mode 100644
+index 6c5f701..0000000
+--- a/src/HFDIBDEM/surfacePatchList.H
++++ /dev/null
 @@ -1,63 +0,0 @@
 -/*---------------------------------------------------------------------------*\
 -  =========                 |
@@ -536,9 +614,11 @@ diff -ruN a/src/HFDIBDEM/surfacePatchList.H b/src/HFDIBDEM/surfacePatchList.H
 -#endif
 -
 -// ************************************************************************* //
-diff -ruN a/src/HFDIBDEM/triSurface.H b/src/HFDIBDEM/triSurface.H
---- a/src/HFDIBDEM/triSurface.H	2026-12-24 20:21:22.185108027 -0600
-+++ b/src/HFDIBDEM/triSurface.H	1969-12-31 18:00:00.000000000 -0600
+diff --git a/src/HFDIBDEM/triSurface.H b/src/HFDIBDEM/triSurface.H
+deleted file mode 100644
+index c308069..0000000
+--- a/src/HFDIBDEM/triSurface.H
++++ /dev/null
 @@ -1,654 +0,0 @@
 -/*---------------------------------------------------------------------------*\
 -  =========                 |

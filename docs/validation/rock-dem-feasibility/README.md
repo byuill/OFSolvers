@@ -9,19 +9,13 @@ river, riprap or bedrock prediction. Numbers are in [results.json](results.json)
 [openHFDIB-DEM](https://github.com/techMathGroup/openHFDIB-DEM) (GPL-3.0) moves
 STL-shaped solids through an OpenFOAM mesh and resolves their contacts. Its
 `3.0_com` branch targets OpenFOAM v2412 and includes `interHFDIBFoam`, a
-free-surface version. `openhfdib-dem-v1912.patch` ports the library and that
+free-surface version. [`openhfdib-dem-v1912.patch`](../../../scripts/patches/openhfdib-dem-v1912.patch) ports the library and that
 solver to v1912. Three bundled v2412 surface headers are removed; the other edits
 replace a handful of newer API calls. A clean patched checkout built and
 reproduced the channel run's rock velocities exactly.
 
-```bash
-git clone https://github.com/techMathGroup/openHFDIB-DEM && cd openHFDIB-DEM
-git checkout 6ce246c7fa66d46f13ba01c4ffd09ce03b867d6c
-patch -p1 < /path/to/OFSolvers/docs/validation/rock-dem-feasibility/openhfdib-dem-v1912.patch
-# Activate OpenFOAM v1912 with source headers. The library needs -std=c++14.
-(cd src/HFDIBDEM && wmake libso)
-(cd applications/solvers/multiphase/interHFDIBFoam && wmake)
-```
+Build it with `scripts/build-rock-backend.sh`; see the [riprap guide](../../riprap-patch.md).
+The patch has since gained two fixes described there. These checks used the first version.
 
 v1912 lacks the variable-density turbulence option, so the port uses the same
 incompressible turbulence interface as `sedimentInterFoam`.
