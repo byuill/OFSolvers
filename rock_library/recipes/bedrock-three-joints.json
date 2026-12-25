@@ -1,0 +1,9 @@
+{
+ "kind": "bedrock", "seed": 11, "density": 2650,
+ "box_min": [0, 0, -0.3], "box_max": [1.2, 0.6, 0],
+ "joint_sets": [
+  {"dip": 15, "dip_direction": 180, "spacing": 0.1, "scatter": 0.1},
+  {"dip": 80, "dip_direction": 0, "spacing": 0.2, "scatter": 0.15},
+  {"dip": 85, "dip_direction": 90, "spacing": 0.2, "scatter": 0.15}],
+ "aperture": 0.002, "loose_region": [0.3, 0.9, 0.1, 0.5]
+}
