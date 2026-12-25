@@ -11,8 +11,9 @@ It also includes an individual large-particle replay solver, a free-surface
 VOF sediment solver, and an optional LAMMPS-coupled turbulent CFD–DEM bedload
 solver, with a castle flume preset and large-tracer workbench.
 
-**Planned:** free-surface flow coupled to angular riprap and fractured bedrock;
-see the [resolved rock DEM plan](docs/resolved-rock-dem-plan.md).
+**Experimental:** angular riprap in free-surface flow, plus riprap and jointed-bedrock
+generators. See the [riprap patch guide](docs/riprap-patch.md) and
+[development plan](docs/resolved-rock-dem-plan.md).
 
 **New to the desktop application? Start with the [GUI README](GUI_README.md).**
 It covers installation, the workflow sidebar, first cases, live diagnostics,

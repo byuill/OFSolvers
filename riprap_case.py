@@ -2,8 +2,11 @@
 """Cases for a loose riprap patch: settle it dry, then expose it to rising flow.
 
     python riprap_case.py settle MODEL CASE            # contained drop, HFDIBDEMFoam
-    python riprap_case.py settle MODEL CASE --from OLD # slump after removing the sides
-    python riprap_case.py flow   MODEL CASE --from OLD # interHFDIBFoam, SST-DDES
+    python riprap_case.py settle MODEL CASE --from DRY # slump after removing the sides
+    python riprap_case.py spinup MODEL CASE --from DRY # rocks held, steady inflow
+    python riprap_case.py flow   MODEL CASE --from DRY # rocks loose, rising inflow
+    python riprap_case.py adopt  SPINUP CASE           # after decomposePar: start CASE
+                                                       # from the spun-up water
 
 MODEL is a folder written by rock_models.py. x is downstream and z is up, in metres.
 """
@@ -24,13 +27,13 @@ class Settings:
     height: float = .20
     depth: float = .12
     cell: float = .004
-    # Still water, start_speed at start_time, then end_speed at ramp_time.
-    # An impulsive start would throw the rocks downstream.
-    start_speed: float = .3
-    start_time: float = .3
-    end_speed: float = 1.3
-    ramp_time: float = 1.3
-    end_time: float = 1.5
+    # Mean inflow speed over `depth`. Rocks are held while the current develops,
+    # then released as it rises from start_speed to end_speed.
+    start_speed: float = .8
+    spinup_time: float = .8
+    end_speed: float = 1.5
+    ramp_time: float = .7
+    end_time: float = .9
     write_interval: float = .02
     young: float = 5e7
     friction: float = .6
@@ -56,14 +59,14 @@ def write(case, files):
         (case / path).write_text(text)
 
 
-def body_dictionary(names, density, planes, s):
+def body_dictionary(names, density, planes, s, held=False):
     """HFDIBDEMDict; `planes` maps a name to (outward normal, point)."""
     walls = '\n'.join(f'        {k} {{ material wall; nVec ({n[0]} {n[1]} {n[2]}); planePoint ({p[0]} {p[1]} {p[2]}); }}'
                       for k, (n, p) in planes.items())
     material = f'Y {s.young:g}; nu 0.25; mu {s.friction}; adhN 0; eps {s.restitution};'
     rocks = '\n'.join(f'''{n}
 {{
-    fullyCoupledBody;
+    {'staticBody' if held else 'fullyCoupledBody'};
     rho rho [1 -3 0 0 0 0 0] {density};
     U {{ BC noSlip; }}
     material particle;
@@ -228,10 +231,10 @@ def settle_case(case, model, previous=None, settings=Settings()):
     return case
 
 
-def flow_case(case, model, previous, settings=Settings()):
+def flow_case(case, model, previous, settings=Settings(), held=False):
     s = settings
     require(0 < s.depth < s.height and s.cell > 0 and s.end_speed >= s.start_speed > 0
-            and 0 < s.start_time < s.ramp_time <= s.end_time, 'Check depth, height, cell size, speeds and times')
+            and 0 < s.ramp_time <= s.end_time and s.spinup_time > 0, 'Check depth, height, cell size, speeds and times')
     case, manifest, names = prepare(case, model, previous)
     _, _, y0, y1 = manifest['recipe']['patch']
     top = max(read_stl(case / 'constant/triSurface' / f'{n}.stl')[..., 2].max() for n in names)
@@ -241,7 +244,7 @@ def flow_case(case, model, previous, settings=Settings()):
     require(zfine < s.depth, 'The patch reaches the water surface')
     growth, upper = 1.8, max(4, round((s.height - zfine) / (s.cell * 1.38)))
     planes = dict(bed=((0, 0, -1), (0, 0, 0)), south=((0, -1, 0), (0, y0, 0)), north=((0, 1, 0), (0, y1, 0)))
-    speed, end = f'({s.start_speed:g} 0 0)', f'({s.end_speed:g} 0 0)'
+    discharge = [v * s.depth * (y1 - y0) for v in (s.start_speed, s.start_speed if held else s.end_speed)]
     k = 1.5 * (.05 * s.end_speed) ** 2
     omega = k ** .5 / (.09 ** .25 * .07 * s.depth)
     scalar = lambda v: dict(inlet=f'type fixedValue; value uniform {v:.4g};',
@@ -252,7 +255,7 @@ def flow_case(case, model, previous, settings=Settings()):
     simulation = ('simulationType RAS;\nRAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }' if s.turbulence == 'kOmegaSST' else
                   f'simulationType LES;\nLES {{ LESModel {s.turbulence}; turbulence on; printCoeffs on; delta cubeRootVol; cubeRootVolCoeffs {{ deltaCoeff 1; }} }}')
     write(case, {**common(s),
-                 'constant/HFDIBDEMDict': body_dictionary(names, manifest['recipe']['density'], planes, s),
+                 'constant/HFDIBDEMDict': body_dictionary(names, manifest['recipe']['density'], planes, s, held),
                  'constant/hRef': foam('hRef', f'dimensions [0 1 0 0 0 0 0];\nvalue {s.depth:g};', 'uniformDimensionedScalarField'),
                  'constant/transportProperties': foam('transportProperties', '''phases (water air);
 water { transportModel Newtonian; nu 1e-6; rho 1000; }
@@ -263,16 +266,17 @@ sigma 0.07;'''),
                                                     (round(s.length / s.cell), round((y1 - y0) / s.cell), fine),
                                                     dict(inlet=('patch', ('x0',)), outlet=('patch', ('x1',)), bed=('wall', ('z0',)),
                                                          sides=('patch', ('y0', 'y1')), top=('patch', ('z1',))), (zfine, upper, growth)),
-                 'system/setFieldsDict': foam('setFieldsDict', f'''defaultFieldValues ( volScalarFieldValue alpha.water 0 );
-regions ( boxToCell {{ box (-1 -1 -1) (10 10 {s.depth:g}); fieldValues ( volScalarFieldValue alpha.water 1 ); }} );'''),
+                 'system/setFieldsDict': foam('setFieldsDict', f'''defaultFieldValues ( volScalarFieldValue alpha.water 0 volVectorFieldValue U (0 0 0) );
+regions ( boxToCell {{ box (-1 -1 -1) (10 10 {s.depth:g}); fieldValues ( volScalarFieldValue alpha.water 1 volVectorFieldValue U ({s.start_speed:g} 0 0) ); }} );'''),
                  'system/fvOptions': foam('fvOptions', ''),
-                 'system/controlDict': control('interHFDIBFoam', s.end_time, 1e-4, s.write_interval, 'yes'),
+                 'system/controlDict': control('interHFDIBFoam', s.spinup_time if held else s.end_time, 1e-4,
+                                                  s.spinup_time / 4 if held else s.write_interval, 'yes', .6),
                  '0/U': field('U', '[0 1 -1 0 0 0 0]', '(0 0 0)', dict(
-                     inlet=f'type uniformFixedValue; uniformValue table ((0 (0 0 0)) ({s.start_time:g} {speed}) ({s.ramp_time:g} {end}) (1e3 {end})); value uniform (0 0 0);',
+                     inlet=f'type variableHeightFlowRateInletVelocity; alpha alpha.water; flowRate table ((0 {discharge[0]:.6g}) ({s.ramp_time:g} {discharge[1]:.6g}) (1e3 {discharge[1]:.6g})); value uniform (0 0 0);',
                      outlet='type inletOutlet; inletValue uniform (0 0 0); value uniform (0 0 0);', bed='type noSlip;',
                      sides='type slip;', top='type pressureInletOutletVelocity; value uniform (0 0 0);'), 'volVectorField'),
                  '0/alpha.water': field('alpha.water', '[0 0 0 0 0 0 0]', 0, {**zero,
-                     'inlet': f'type fixedProfile; profile table ((0 1) ({s.depth:g} 1) ({s.depth*1.0001:g} 0) (1e3 0)); direction (0 0 1); origin 0; value uniform 0;',
+                     'inlet': 'type variableHeightFlowRate; lowerBound 0; upperBound 1; value uniform 0;',
                      'outlet': 'type inletOutlet; inletValue uniform 0; value uniform 0;',
                      'top': 'type inletOutlet; inletValue uniform 0; value uniform 0;'}),
                  '0/p_rgh': field('p_rgh', '[1 -1 -2 0 0 0 0]', 0, dict(
@@ -288,10 +292,45 @@ regions ( boxToCell {{ box (-1 -1 -1) (10 10 {s.depth:g}); fieldValues ( volScal
     return case
 
 
+def adopt(spinup, case):
+    """Copy the last spun-up water state into a decomposed, unstarted flow case."""
+    spinup, case = Path(spinup), Path(case)
+    ranks = sorted(p.name for p in case.glob('processor*'))
+    require(ranks and ranks == sorted(p.name for p in spinup.glob('processor*')), 'Decompose both cases alike first')
+    for rank in ranks:
+        times = [p for p in (spinup / rank).iterdir() if p.is_dir() and p.name.replace('.', '', 1).isdigit()]
+        latest, target = max(times, key=lambda p: float(p.name)), case / rank / '0'
+        require(float(latest.name) > 0, 'The spin-up case has not run')
+        require((spinup / rank / 'constant/polyMesh/points').read_bytes() == (case / rank / 'constant/polyMesh/points').read_bytes(),
+                'The two meshes differ')
+        # lambda is left alone: the solver adds each rock to it at start-up.
+        for name in ('U', 'p_rgh', 'alpha.water', 'k', 'omega', 'nut', 'f', 'phi'):
+            text = (latest / name).read_text()
+            if name in ('U', 'alpha.water'):        # keep the rising inflow of the new case
+                text = swap_inlet(text, (target / name).read_text())
+            (target / name).write_text(text)
+
+
+def patch_block(text, name):
+    start = text.index('{', text.index(name, text.index('boundaryField')))
+    depth, i = 0, start
+    while True:
+        depth += {'{': 1, '}': -1}.get(text[i], 0)
+        i += 1
+        if not depth:
+            return start, i
+
+
+def swap_inlet(text, source):
+    a, b = patch_block(text, 'inlet')
+    c, d = patch_block(source, 'inlet')
+    return text[:a] + source[c:d] + text[b:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('stage', choices=('settle', 'flow'))
-    parser.add_argument('model')
+    parser.add_argument('stage', choices=('settle', 'spinup', 'flow', 'adopt'))
+    parser.add_argument('model', help='rock model folder (adopt: the spin-up case)')
     parser.add_argument('case')
     parser.add_argument('--from', dest='previous', help='finished dry case that supplies rock positions')
     for f in fields(Settings):
@@ -299,9 +338,11 @@ def main():
     args = parser.parse_args()
     settings = Settings(**{f.name: getattr(args, f.name) for f in fields(Settings)})
     try:
-        if args.stage == 'flow':
-            require(args.previous, 'flow needs --from a settled case')
-            flow_case(args.case, args.model, args.previous, settings)
+        if args.stage == 'adopt':
+            adopt(args.model, args.case)
+        elif args.stage != 'settle':
+            require(args.previous, 'Give --from a settled case')
+            flow_case(args.case, args.model, args.previous, settings, args.stage == 'spinup')
         else:
             settle_case(args.case, args.model, args.previous, settings)
     except (ValueError, OSError) as error:

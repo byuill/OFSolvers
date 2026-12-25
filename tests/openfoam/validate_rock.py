@@ -16,7 +16,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from riprap_case import Settings, body_files, flow_case, settle_case  # noqa: E402
+from riprap_case import Settings, adopt, body_files, flow_case, settle_case  # noqa: E402
 from rock_models import read_stl, write_model  # noqa: E402
 
 RECIPE = dict(kind='riprap', seed=2, density=2650, gradation={'0': .024, '100': .026}, elongation=[.7, .9],
@@ -40,8 +40,8 @@ def main():
     work = Path(tempfile.mkdtemp(prefix='ofsolvers-rock-'))
     print('Cases:', work)
     write_model(work / 'model', RECIPE)
-    s = Settings(length=.24, height=.12, depth=.08, cell=.005, start_speed=.1, start_time=.02, end_speed=.2,
-                 ramp_time=.03, end_time=.03, write_interval=.01, ranks=1)
+    s = Settings(length=.24, height=.12, depth=.08, cell=.005, start_speed=.2, spinup_time=.03, end_speed=.3,
+                 ramp_time=.03, end_time=.03, write_interval=.01, ranks=2)
 
     dry = settle_case(work / 'dry', work / 'model', settings=s)
     run(dry, 'blockMesh')
@@ -56,18 +56,27 @@ def main():
         assert np.abs(edge(a) - edge(b)).max() < 1e-5, 'A rock changed shape'
     print('PASS dry settling: closed surfaces, bed contact, rigid motion')
 
-    flow = flow_case(work / 'flow', work / 'model', dry, s)
-    run(flow, 'blockMesh')
-    assert 'Mesh OK' in run(flow, 'checkMesh')
-    run(flow, 'setFields')
-    log = run(flow, 'interHFDIBFoam')
-    assert re.search(r'^End$', log, re.M) and 'kOmegaSSTDDES' in log
+    cases = []
+    for name, held in (('spinup', True), ('flow', False)):
+        case = flow_case(work / name, work / 'model', dry, s, held)
+        run(case, 'blockMesh')
+        assert 'Mesh OK' in run(case, 'checkMesh')
+        run(case, 'setFields')
+        run(case, 'decomposePar')
+        if not held:
+            adopt(cases[0], case)
+        log = run(case, 'mpirun', '--oversubscribe', '-np', '2', 'interHFDIBFoam', '-parallel')
+        assert re.search(r'^End$', log, re.M) and 'kOmegaSSTDDES' in log
+        cases.append(case)
+    held, flow = cases
+    still = max(np.abs(b - a).max() for a, b in zip(corners(body_files(held)[0][1]), corners(body_files(held)[-1][1])))
+    assert still < 1e-9, 'Held rocks moved during spin-up'
     bounds = [float(x) for x in re.findall(r'M(?:in|ax)\(alpha\.water\) = (\S+)', log)]
     assert min(bounds) > -1e-3 and max(bounds) < 1 + 1e-3, 'Water fraction left its bounds'
     shift = max(np.linalg.norm(b.mean((0, 1)) - a.mean((0, 1))) for a, b in
                 zip(corners(body_files(flow)[0][1]), corners(body_files(flow)[-1][1])))
     assert shift < 5e-3, f'Rocks jumped {shift * 1e3:.1f} mm in slow water'
-    print(f'PASS free-surface DDES flow: bounded water, largest rock shift {shift * 1e3:.2f} mm')
+    print(f'PASS spin-up, release and two-rank free-surface DDES flow: bounded water, largest rock shift {shift * 1e3:.2f} mm')
     shutil.rmtree(work)
 
 

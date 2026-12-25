@@ -1,7 +1,8 @@
 # Plan: free-surface river flow with resolved rock DEM
 
-Status: proposal, 24 December 2026. Nothing described here is implemented yet
-except the scratch tests in [rock-dem-feasibility](validation/rock-dem-feasibility/README.md).
+Status, 24 December 2026: the build tooling (Phase 0) and rock generators (Phase 1) exist,
+and a [riprap demonstration](riprap-patch.md) runs. Phases 2 onward are not started.
+Earlier scratch tests are in [rock-dem-feasibility](validation/rock-dem-feasibility/README.md).
 
 **Goal.** Simulate open-channel flow with a real water surface, RANS or
 eddy-resolving turbulence, and rocks of true angular shape that can slide, rotate,

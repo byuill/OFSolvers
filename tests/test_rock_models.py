@@ -98,3 +98,12 @@ def test_riprap_cases_are_complete(tmp_path):
         rc.flow_case(flow, tmp_path / 'model', dry)
     with pytest.raises(ValueError, match='surface'):
         rc.flow_case(tmp_path / 'shallow', tmp_path / 'model', dry, rc.Settings(depth=.03))
+    held = rc.flow_case(tmp_path / 'held', tmp_path / 'model', dry, held=True)
+    assert 'staticBody' in (held / 'constant/HFDIBDEMDict').read_text()
+    assert 'staticBody' not in (flow / 'constant/HFDIBDEMDict').read_text()
+
+
+def test_adopt_keeps_the_new_inflow():
+    import riprap_case as rc
+    old, new = ('internalField x;\nboundaryField\n{\n inlet { type %s; list { 1 } }\n outlet { type out; }\n}\n' % t for t in ('held', 'rising'))
+    assert rc.swap_inlet(old, new) == new

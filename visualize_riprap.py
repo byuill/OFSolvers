@@ -38,7 +38,7 @@ def rock_motion(case):
 
 def inlet_speed(settings, t):
     s = settings
-    return np.interp(t, [0, s['start_time'], s['ramp_time']], [0, s['start_speed'], s['end_speed']])
+    return np.interp(t, [0, s['ramp_time']], [s['start_speed'], s['end_speed']])
 
 
 def moved(centre, distance):
@@ -47,7 +47,7 @@ def moved(centre, distance):
 
 
 class Flow:
-    """Water surface z(x, y) and mid-plane speed of each saved time."""
+    """Water depth(x, y) and mid-plane speed of each saved time."""
 
     def __init__(self, case):
         import pyvista as pv
@@ -69,15 +69,14 @@ class Flow:
             alpha = np.asarray(mesh['alpha.water'])[order].reshape(n)
             speed = np.linalg.norm(np.asarray(mesh['U'])[order], axis=1).reshape(n)
             solid = np.asarray(mesh['lambda'])[order].reshape(n)
-            # Lowest crossing of alpha = 0.5 going up from the bed.
-            dry = alpha < .5
-            top = np.where(dry.any(2), dry.argmax(2), n[2] - 1).clip(1)
-            i, j = np.indices(top.shape)
-            a, b = alpha[i, j, top - 1], alpha[i, j, top]
-            surface = z[top - 1] + (z[top] - z[top - 1]) * np.clip((a - .5) / np.maximum(a - b, 1e-9), 0, 1)
+            # Water depth per column; unlike a contour it ignores entrained bubbles.
+            faces = [0.]
+            for centre in z:
+                faces.append(2 * centre - faces[-1])
+            surface = np.clip(alpha, 0, 1) @ np.diff(faces)
             m = n[1] // 2
             self.cache = {q: v for q, v in self.cache.items() if abs(q - k) < 2}
-            self.cache[k] = (x, y, z, surface, speed[:, m], alpha[:, m], solid[:, m], speed[i, j, top - 1])
+            self.cache[k] = (x, y, z, surface, speed[:, m], alpha[:, m], solid[:, m])
         return self.cache[k]
 
     def at(self, t):
@@ -100,6 +99,8 @@ class Movie:
         self.d50 = json.loads((self.case / 'rock-model.json').read_text())['summary']['gradation']['D50']
         self.count = moved(self.centre, self.d50 / 2)
         self.flow = Flow(case)
+        # An interrupted run can leave a partly written last state.
+        self.flow.times = self.flow.times[self.flow.times <= self.times[-1] + 1e-9]
         self.end = min(self.times[-1], self.flow.times[-1])
         self.vmax = 1.5 * self.settings['end_speed']
         rng = np.random.default_rng(3)
@@ -112,7 +113,7 @@ class Movie:
 
     def scene(self, t):
         pv, p = self.pv, self.plot
-        x, y, _, surface, _, _, _, top_speed = self.flow.at(t)
+        x, y, _, surface, _, _, _ = self.flow.at(t)
         length, width = self.settings['length'], y[-1] + y[0]
         p.add_mesh(pv.Box((0, length, 0, width, -.008, 0)), color='#5d6a70', name='bed')
         centre = np.array([[np.interp(t, self.times, self.centre[:, k, i]) for i in range(3)] for k in range(len(self.shape))])
@@ -130,13 +131,12 @@ class Movie:
         p.add_mesh(rocks, scalars='color', rgb=True, name='rocks', ambient=.18, diffuse=.95)
         xx, yy = np.meshgrid(x, np.r_[0, y[1:-1], width], indexing='ij')
         sheet = pv.StructuredGrid(xx, yy, surface)
-        sheet['speed'] = top_speed.ravel('F')
-        p.add_mesh(sheet, color='#6fb7dc', opacity=.34, smooth_shading=True, specular=.6, specular_power=25, name='water', show_scalar_bar=False)
+        p.add_mesh(sheet, color='#6fb7dc', opacity=.34, smooth_shading=True, specular=.6, specular_power=25, name='water')
         wall = np.stack([np.c_[x, 0 * x, 0 * x], np.c_[x, 0 * x, surface[:, 0]]], 1).reshape(-1, 3)
         n = 2 * np.arange(len(x) - 1)
         quads = np.c_[np.full(len(n), 4), n, n + 2, n + 3, n + 1]
         p.add_mesh(pv.PolyData(wall, quads), color='#6fb7dc', opacity=.13, name='side', lighting=False)
-        p.camera_position = [(.12, -.60, .30), (.335, .06, .05), (0, 0, 1)]
+        p.camera_position = [(.12, -.60, .30), (.335, .06, .072), (0, 0, 1)]
         p.camera.view_angle = 29
         p.render()
         return p.screenshot(return_img=True)
@@ -165,8 +165,8 @@ class Movie:
         right = self.fig.add_axes([.56, .055, .39, .12], facecolor=self.deck)
         t = np.linspace(0, self.end, 200)
         left.plot(t, inlet_speed(self.settings, t), color='#56b4e9', lw=3); left.set_ylim(0, 1.15 * self.settings['end_speed'])
-        left.set_title('Inlet speed (m/s)', loc='left', fontsize=16, color=self.ink)
-        right.step(self.times, self.count, where='post', color=self.accent, lw=3); right.set_ylim(0, max(4, 1.15 * self.count.max()))
+        left.set_title('Inflow speed at design depth (m/s)', loc='left', fontsize=16, color=self.ink)
+        right.step(self.times, self.count, where='post', color=self.accent, lw=3); right.set_ylim(0, 1.1 * len(self.shape))
         right.set_title(f'Rocks moved over half a D50, of {len(self.shape)}', loc='left', fontsize=16, color=self.ink)
         self.marks = []
         for a in (left, right):
@@ -178,14 +178,14 @@ class Movie:
         if not hasattr(self, 'fig'):
             self.figure()
         self.view.set_data(self.scene(t))
-        x, _, z, _, speed, alpha, solid, _ = self.flow.at(t)
+        x, _, z, _, speed, alpha, solid = self.flow.at(t)
         for d in self.drawn:
             d.remove()
         s = self.side
         self.drawn = [s.pcolormesh(x, z, np.ma.masked_where(alpha < .5, speed).T, cmap='viridis', vmin=0, vmax=self.vmax, shading='nearest'),
                       s.pcolormesh(x, z, np.ma.masked_where(solid < .5, solid).T, cmap='Greys', vmin=0, vmax=1.6, shading='nearest')]
         s.set_xlim(0, self.settings['length']); s.set_ylim(0, 1.5 * self.settings['depth'])
-        self.clock.set_text(f't = {t:.2f} s   inlet {inlet_speed(self.settings, t):.2f} m/s')
+        self.clock.set_text(f't = {t:.2f} s   inflow {inlet_speed(self.settings, t):.2f} m/s')
         for m in self.marks:
             m.set_xdata([t, t])
         self.fig.canvas.draw()
@@ -209,7 +209,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('case')
     parser.add_argument('--output', default='riprap.mp4')
-    parser.add_argument('--slow', type=float, default=10, help='playback slowdown')
+    parser.add_argument('--slow', type=float, default=15, help='playback slowdown')
     parser.add_argument('--still', type=float, action='append', help='save one time as an image instead')
     parser.add_argument('--csv', help='also write rock displacement history')
     args = parser.parse_args()

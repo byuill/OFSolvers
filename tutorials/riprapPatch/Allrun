@@ -10,11 +10,12 @@ command -v interHFDIBFoam >/dev/null || { echo 'Build the rock solvers first; se
 python=${PYTHON:-python3}
 mkdir -p "$out"
 run() {
-    local case=$1 solver=$2; cd "$case"
+    local case=$1 solver=$2 water=${3:-}; cd "$case"
     blockMesh > log.blockMesh 2>&1
     checkMesh > log.checkMesh 2>&1; grep -q 'Mesh OK' log.checkMesh
     [ "$solver" != interHFDIBFoam ] || setFields > log.setFields 2>&1
     decomposePar > log.decomposePar 2>&1
+    [ -z "$water" ] || "$python" "$here/riprap_case.py" adopt "$water" "$case"
     mpirun -np "$(awk '/numberOfSubdomains/{print $2+0}' system/decomposeParDict)" ${MPI_ARGS:-} "$solver" -parallel > "log.$solver" 2>&1
     cd "$out"
 }
@@ -23,5 +24,7 @@ run() {
 "$python" "$here/riprap_case.py" settle "$out/model" "$out/drop" --young 1e7;                       run "$out/drop" HFDIBDEMFoam
 "$python" "$here/riprap_case.py" settle "$out/model" "$out/slump1" --from "$out/drop";               run "$out/slump1" HFDIBDEMFoam
 "$python" "$here/riprap_case.py" settle "$out/model" "$out/slump2" --from "$out/slump1";             run "$out/slump2" HFDIBDEMFoam
-"$python" "$here/riprap_case.py" flow "$out/model" "$out/flow" --from "$out/slump2" "$@";            run "$out/flow" interHFDIBFoam
+# Develop the current around held rocks, then release them in it.
+"$python" "$here/riprap_case.py" spinup "$out/model" "$out/spinup" --from "$out/slump2" "$@";        run "$out/spinup" interHFDIBFoam
+"$python" "$here/riprap_case.py" flow "$out/model" "$out/flow" --from "$out/slump2" "$@";            run "$out/flow" interHFDIBFoam "$out/spinup"
 echo "Done. Movie: python visualize_riprap.py $out/flow --output riprap.mp4"
