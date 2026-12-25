@@ -1,0 +1,1196 @@
+diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/Make/options b/applications/solvers/multiphase/interHFDIBFoam/Make/options
+--- a/applications/solvers/multiphase/interHFDIBFoam/Make/options	2026-12-24 20:21:22.372159446 -0600
++++ b/applications/solvers/multiphase/interHFDIBFoam/Make/options	2026-12-24 20:22:00.760799291 -0600
+@@ -1,7 +1,5 @@
+ EXE_INC = \
+-    -I../VoFHFDIB \
+-    -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/incompressibleInterPhaseTransportModel/lnInclude \
+-    -I$(LIB_SRC)/phaseSystemModels/twoPhaseInter/VoFphaseIncompressibleTurbulenceModels/lnInclude \
++    -I$(FOAM_SOLVERS)/multiphase/VoF -I$(LIB_SRC)/surfMesh/lnInclude -I$(LIB_SRC)/fileFormats/lnInclude -I$(LIB_SRC)/dynamicMesh/lnInclude -I$(LIB_SRC)/mesh/blockMesh/lnInclude \
+     -I$(LIB_SRC)/finiteVolume/lnInclude \
+     -I$(LIB_SRC)/meshTools/lnInclude \
+     -I$(LIB_SRC)/sampling/lnInclude \
+@@ -12,9 +10,7 @@
+     -I$(LIB_SRC)/transportModels/twoPhaseMixture/lnInclude \
+     -I$(LIB_SRC)/TurbulenceModels/turbulenceModels/lnInclude \
+     -I$(LIB_SRC)/TurbulenceModels/incompressible/lnInclude \
+-    -I$(LIB_SRC)/TurbulenceModels/phaseIncompressible/lnInclude \
+     -I$(LIB_SRC)/transportModels/immiscibleIncompressibleTwoPhaseMixture/lnInclude \
+-    -I$(LIB_SRC)/triSurface/lnInclude \
+     -I../../../../src/HFDIBDEM/lnInclude
+ 
+ EXE_LIBS = \
+@@ -30,7 +26,5 @@
+     -lturbulenceModels \
+     -lincompressibleTurbulenceModels \
+     -lwaveModels \
+-    -lVoFphaseTurbulentTransportModels \
+-    -lincompressibleInterPhaseTransportModels \
+     -L$(FOAM_USER_LIBBIN) \
+-    -lHFDIBDEM
++    -lHFDIBDEM -lsurfMesh
+diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/createFields.H b/applications/solvers/multiphase/interHFDIBFoam/createFields.H
+--- a/applications/solvers/multiphase/interHFDIBFoam/createFields.H	2026-12-24 20:21:22.374143589 -0600
++++ b/applications/solvers/multiphase/interHFDIBFoam/createFields.H	2026-12-24 20:21:22.380628538 -0600
+@@ -178,17 +178,9 @@
+     f
+ );
+ 
+-typedef incompressibleInterPhaseTransportModel
+-    <
+-        immiscibleIncompressibleTwoPhaseMixture
+-    > transportModelType;
+-
+-autoPtr<transportModelType> turbulence
++autoPtr<incompressible::turbulenceModel> turbulence
+ (
+-    new transportModelType
+-    (
+-        rho, U, phi, rhoPhi, mixture
+-    )
++    incompressible::turbulenceModel::New(U, phi, mixture)
+ );
+ 
+ #include "readGravitationalAcceleration.H"
+diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C b/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C
+--- a/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C	2026-12-24 20:21:22.375603769 -0600
++++ b/applications/solvers/multiphase/interHFDIBFoam/interHFDIBFoam.C	2026-12-24 20:21:22.389255172 -0600
+@@ -66,7 +66,6 @@
+ #include "CrankNicolsonDdtScheme.H"
+ #include "subCycle.H"
+ #include "immiscibleIncompressibleTwoPhaseMixture.H"
+-#include "incompressibleInterPhaseTransportModel.H"
+ #include "turbulentTransportModel.H"
+ #include "pimpleControl.H"
+ #include "fvOptions.H"
+diff -ruN a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H b/applications/solvers/multiphase/interHFDIBFoam/pEqn.H
+--- a/applications/solvers/multiphase/interHFDIBFoam/pEqn.H	2026-12-24 20:21:22.376268406 -0600
++++ b/applications/solvers/multiphase/interHFDIBFoam/pEqn.H	2026-12-24 20:21:22.389514983 -0600
+@@ -54,7 +54,7 @@
+     
+         p_rghEqn.setReference(pRefCell, getRefCellValue(p_rgh, pRefCell));
+     
+-        p_rghEqn.solve(p_rgh.select(pimple.finalInnerIter()));
++        p_rghEqn.solve(mesh.solver(p_rgh.select(pimple.finalInnerIter())));
+     
+         if (pimple.finalNonOrthogonalIter())
+         {
+@@ -96,4 +96,4 @@
+ }
+ 
+ // hfdib-dem modifications
+-HFDIBDEM.interpolateIB(U,Ui,lambda);
+\ No newline at end of file
++HFDIBDEM.interpolateIB(U,Ui,lambda);
+diff -ruN a/src/HFDIBDEM/Make/options b/src/HFDIBDEM/Make/options
+--- a/src/HFDIBDEM/Make/options	2026-12-24 20:21:21.656934637 -0600
++++ b/src/HFDIBDEM/Make/options	2026-12-24 20:21:22.220534652 -0600
+@@ -4,7 +4,7 @@
+     -I$(LIB_SRC)/finiteVolume/lnInclude \
+     -I$(LIB_SRC)/mesh/blockMesh/lnInclude \
+     -I$(MPI_ARCH_PATH)/include \
+-    -I./lnInclude
++    -I./lnInclude -I$(LIB_SRC)/surfMesh/lnInclude -I$(LIB_SRC)/fileFormats/lnInclude
+ 
+ 
+ LIB_LIBS = \
+@@ -12,4 +12,4 @@
+     -ltopoChangerFvMesh \
+     -ldynamicMesh \
+     -lmeshTools \
+-    -lblockMesh
++    -lblockMesh -lsurfMesh -lfileFormats -lfiniteVolume
+diff -ruN a/src/HFDIBDEM/addModels/addModelDistribution.C b/src/HFDIBDEM/addModels/addModelDistribution.C
+--- a/src/HFDIBDEM/addModels/addModelDistribution.C	2026-12-24 20:21:22.169802233 -0600
++++ b/src/HFDIBDEM/addModels/addModelDistribution.C	2026-12-24 20:21:22.278835905 -0600
+@@ -166,7 +166,7 @@
+     }
+ 
+     Pstream::gatherList(procZoneVols, 0);
+-    Pstream::broadcast(procZoneVols, 0);                                //OF.com compatibility: scatter -> broadcast
++    Pstream::scatter(procZoneVols, 0);                                //OF.com compatibility: scatter -> broadcast
+ 
+ 
+     scalar zoneVol(0);
+diff -ruN a/src/HFDIBDEM/addModels/addModelOnceFromFile.H b/src/HFDIBDEM/addModels/addModelOnceFromFile.H
+--- a/src/HFDIBDEM/addModels/addModelOnceFromFile.H	2026-12-24 20:21:22.170496794 -0600
++++ b/src/HFDIBDEM/addModels/addModelOnceFromFile.H	2026-12-24 20:21:22.278688828 -0600
+@@ -39,6 +39,7 @@
+ 
+ #ifndef addModelOnceFromFile_H
+ #define addModelOnceFromFile_H
++#include "IFstream.H"
+ 
+ #include "addModel.H"
+ 
+diff -ruN a/src/HFDIBDEM/geomModels/createBodyConnectivity.C b/src/HFDIBDEM/geomModels/createBodyConnectivity.C
+--- a/src/HFDIBDEM/geomModels/createBodyConnectivity.C	2026-12-24 20:21:22.178533281 -0600
++++ b/src/HFDIBDEM/geomModels/createBodyConnectivity.C	2026-12-24 20:21:22.287547438 -0600
+@@ -1163,7 +1163,7 @@
+ 
+     // ---- owner determination (as in nonConvexBody legacy) ----
+     Pstream::gatherList(ibPartialVolume_, 0);
+-    Pstream::broadcast(ibPartialVolume_, 0);
++    Pstream::scatter(ibPartialVolume_, 0);
+     for (label i = 0; i < ibPartialVolume_.size(); i++)
+     {
+         if (ibPartialVolume_[i] == max(ibPartialVolume_))
+diff -ruN a/src/HFDIBDEM/geomModels/geomModel.H b/src/HFDIBDEM/geomModels/geomModel.H
+--- a/src/HFDIBDEM/geomModels/geomModel.H	2026-12-24 20:21:22.178881971 -0600
++++ b/src/HFDIBDEM/geomModels/geomModel.H	2026-12-24 20:21:22.284151469 -0600
+@@ -488,7 +488,7 @@
+         virtual void setOwner()
+         {
+             Pstream::gatherList(ibPartialVolume_, 0);
+-            Pstream::broadcast(ibPartialVolume_, 0);                    //OF.com scatter -> broadcast
++            Pstream::scatter(ibPartialVolume_, 0);                    //OF.com scatter -> broadcast
+             for (label i = 0; i < ibPartialVolume_.size(); i++)
+             {
+                 if (ibPartialVolume_[i] == max(ibPartialVolume_))
+diff -ruN a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C b/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C
+--- a/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C	2026-12-24 20:21:22.179372303 -0600
++++ b/src/HFDIBDEM/geomModels/shapeBased/sphereBody.C	2026-12-24 20:21:22.285219486 -0600
+@@ -184,7 +184,7 @@
+                                 label iFace = cPatch.whichFace(faceI);
+ 
+                                 // save to send
+-                                procFaces.append({iProc, iFace});
++                                procFaces.append(labelList(labelPair(iProc, iFace)));
+                                 neighboursToSend()[iProc].append(iFace);
+                             }
+                         }
+diff -ruN a/src/HFDIBDEM/geomModels/stlBased/convexBody.C b/src/HFDIBDEM/geomModels/stlBased/convexBody.C
+--- a/src/HFDIBDEM/geomModels/stlBased/convexBody.C	2026-12-24 20:21:22.179598846 -0600
++++ b/src/HFDIBDEM/geomModels/stlBased/convexBody.C	2026-12-24 20:21:22.287392664 -0600
+@@ -184,7 +184,7 @@
+                                 label iFace = cPatch.whichFace(faceI);
+ 
+                                 // save to send
+-                                procFaces.append({iProc, iFace});
++                                procFaces.append(labelList(labelPair(iProc, iFace)));
+                                 neighboursToSend()[iProc].append(iFace);
+                             }
+                         }
+diff -ruN a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C b/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C
+--- a/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C	2026-12-24 20:21:22.180253626 -0600
++++ b/src/HFDIBDEM/geomModels/stlBased/nonConvexBody.C	2026-12-24 20:21:22.286567205 -0600
+@@ -133,7 +133,7 @@
+     // of the ranks). The reduce is hoisted out of the condition because
+     // "or" short-circuits: ranks with a non-empty frontier would skip
+     // the collective while empty-frontier ranks enter it.
+-    bool anyInsideBB(returnReduceOr(isInsideBB));
++    bool anyInsideBB(returnReduce(isInsideBB, orOp<bool>()));
+     while ((nextSize > 0 or not anyInsideBB) && iterCount < iterMax)
+     {
+         iterCount++;
+@@ -197,7 +197,7 @@
+                         label iFace = cPatch.whichFace(faceI);
+ 
+                         // save to send
+-                        procFaces.append({iProc, iFace});
++                        procFaces.append(labelList(labelPair(iProc, iFace)));
+                         neighboursToSend()[iProc].append(iFace);
+                     }
+                 }
+@@ -274,7 +274,7 @@
+         // check if all processors finished
+         nextSize = nextToCheck.size();
+         reduce(nextSize, maxOp<label>());
+-        anyInsideBB = returnReduceOr(isInsideBB);
++        anyInsideBB = returnReduce(isInsideBB, orOp<bool>());
+     }
+ 
+     // get cell centers inside the body bounding box
+@@ -362,7 +362,7 @@
+ 
+     // gather partial volume from other processors
+     Pstream::gatherList(ibPartialVolume_, 0);
+-    Pstream::broadcast(ibPartialVolume_, 0);                            //OF.com: scatter -> broadcast
++    Pstream::scatter(ibPartialVolume_, 0);                            //OF.com: scatter -> broadcast
+ 
+     for (label i = 0; i < ibPartialVolume_.size(); i++)
+     {
+diff -ruN a/src/HFDIBDEM/geomModels/stlBased/stlBased.C b/src/HFDIBDEM/geomModels/stlBased/stlBased.C
+--- a/src/HFDIBDEM/geomModels/stlBased/stlBased.C	2026-12-24 20:21:22.180538366 -0600
++++ b/src/HFDIBDEM/geomModels/stlBased/stlBased.C	2026-12-24 20:21:22.286925519 -0600
+@@ -1234,14 +1234,7 @@
+         // bottom-up prune: if the subtree's leaf-box union does
+         // not improve on this node's own box, collapse it - the
+         // boxes only tile the node box without tightening
+-        List<boundBox> subBoxes
+-        (
+-            leafBoxes.slice
+-            (
+-                nLeavesBefore,
+-                nLeaves - nLeavesBefore
+-            )
+-        );
++        List<boundBox> subBoxes(SubList<boundBox>(leafBoxes, nLeaves - nLeavesBefore, nLeavesBefore));
+ 
+         if
+         (
+diff -ruN a/src/HFDIBDEM/geomModels/stlBased/stlBased.H b/src/HFDIBDEM/geomModels/stlBased/stlBased.H
+--- a/src/HFDIBDEM/geomModels/stlBased/stlBased.H	2026-12-24 20:21:22.180653239 -0600
++++ b/src/HFDIBDEM/geomModels/stlBased/stlBased.H	2026-12-24 20:21:22.287277133 -0600
+@@ -418,7 +418,7 @@
+ 
+                     const bool direction
+                     (
+-                        face.nextLabel(localVertex) == edges[edgeI].end()
++                        face[face.fcIndex(localVertex)] == edges[edgeI].end()
+                     );
+                     if
+                     (
+diff -ruN a/src/HFDIBDEM/openHFDIBDEM.C b/src/HFDIBDEM/openHFDIBDEM.C
+--- a/src/HFDIBDEM/openHFDIBDEM.C	2026-12-24 20:21:22.183118461 -0600
++++ b/src/HFDIBDEM/openHFDIBDEM.C	2026-12-24 20:21:22.194560763 -0600
+@@ -906,7 +906,7 @@
+ {
+     updateSurface(surfaceThreshold, body, surface);
+     surfaceF = fvc::interpolate(surface);
+-    surfaceF.correctBoundaryConditions();
++    // v1912: not available for surface fields
+ }
+ //---------------------------------------------------------------------------//
+ void openHFDIBDEM::updateGlobalFluidDensity(
+diff -ruN a/src/HFDIBDEM/surfacePatch.H b/src/HFDIBDEM/surfacePatch.H
+--- a/src/HFDIBDEM/surfacePatch.H	2026-12-24 20:21:22.184894081 -0600
++++ b/src/HFDIBDEM/surfacePatch.H	1969-12-31 18:00:00.000000000 -0600
+@@ -1,212 +0,0 @@
+-/*---------------------------------------------------------------------------*\
+-  =========                 |
+-  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+-   \\    /   O peration     |
+-    \\  /    A nd           | www.openfoam.com
+-     \\/     M anipulation  |
+--------------------------------------------------------------------------------
+-    Copyright (C) 2011-2016 OpenFOAM Foundation
+-    Copyright (C) 2016-2021 OpenCFD Ltd.
+--------------------------------------------------------------------------------
+-License
+-    This file is part of OpenFOAM.
+-
+-    OpenFOAM is free software: you can redistribute it and/or modify it
+-    under the terms of the GNU General Public License as published by
+-    the Free Software Foundation, either version 3 of the License, or
+-    (at your option) any later version.
+-
+-    OpenFOAM is distributed in the hope that it will be useful, but WITHOUT
+-    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+-    FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-    for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with OpenFOAM.  If not, see <http://www.gnu.org/licenses/>.
+-
+-Class
+-    Foam::surfacePatch
+-
+-Description
+-    A 'patch' on surface as subset of triSurface.
+-
+-SourceFiles
+-    surfacePatch.C
+-
+-\*---------------------------------------------------------------------------*/
+-
+-
+-/*---------------------------------------------------------------------------*\
+-    Note
+-
+-    This file has been modified and extended as part of openHFDIB-DEM.
+-
+-    openHFDIB-DEM is free software: you can redistribute it and/or modify it
+-    under the terms of the GNU General Public License (Version 3) as published
+-    by the Free Software Foundation.
+-
+-    openHFDIB-DEM is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+-    or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-    for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with openHFDIB-DEM. If not, see <http://www.gnu.org/licenses/>.
+-\*---------------------------------------------------------------------------*/
+-#ifndef Foam_surfacePatch_H
+-#define Foam_surfacePatch_H
+-
+-#include "geometricSurfacePatch.H"
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-namespace Foam
+-{
+-
+-// Forward Declarations
+-class surfZone;
+-
+-/*---------------------------------------------------------------------------*\
+-                        Class surfacePatch Declaration
+-\*---------------------------------------------------------------------------*/
+-
+-class surfacePatch
+-:
+-    public geometricSurfacePatch
+-{
+-    // Private Data
+-
+-        //- Size of this patch in the face list
+-        label size_;
+-
+-        //- Start label of this patch in the face list
+-        label start_;
+-
+-
+-public:
+-
+-    // Generated Methods
+-
+-        //- Copy construct
+-        surfacePatch(const surfacePatch&) = default;
+-
+-        //- Copy assignment
+-        surfacePatch& operator=(const surfacePatch&) = default;
+-
+-
+-    // Constructors
+-
+-        //- Default construct, with zero start, size, index=-1
+-        surfacePatch();
+-
+-        //- Default construct, with zero start, size, and specified index
+-        explicit surfacePatch(const label index);
+-
+-        //- Construct from components
+-        surfacePatch
+-        (
+-            const word& name,
+-            const label size,
+-            const label start,
+-            const label index,
+-            const word& geometricType = word::null
+-        );
+-
+-        //- Construct from dictionary
+-        surfacePatch
+-        (
+-            const word& name,
+-            const dictionary& dict,
+-            const label index
+-        );
+-
+-
+-    // Member Functions
+-
+-        //- Return start label of this patch in the face list
+-        label start() const noexcept
+-        {
+-            return start_;
+-        }
+-
+-        //- Return start label of this patch in the face list
+-        label& start() noexcept
+-        {
+-            return start_;
+-        }
+-
+-        //- Return size of this patch in the face list
+-        label size() const noexcept
+-        {
+-            return size_;
+-        }
+-
+-        //- Return size of this patch in the face list
+-        label& size() noexcept
+-        {
+-            return size_;
+-        }
+-
+-        //- Write dictionary, includes surrounding braces
+-        //  \warning Prior to 2020-01 was identical to operator<< output
+-        void write(Ostream& os) const;
+-
+-
+-    // Member Operators
+-
+-        //- Conversion to surfZone representation
+-        explicit operator surfZone() const;
+-
+-
+-    // Housekeeping
+-
+-        //- Removed(2020-01) Construct from Istream
+-        //  \deprecated(2020-01) - unused, inconsistent
+-        surfacePatch(Istream& is, const label index) = delete;
+-
+-        //- Deprecated(2020-01) Construct from components
+-        //  \deprecated(2020-01) - order inconsistent with other identifiers
+-        FOAM_DEPRECATED_FOR(2020-01, "construct name/size/start/index/type")
+-        surfacePatch
+-        (
+-            const word& geometricType,
+-            const word& name,
+-            const label size,
+-            const label start,
+-            const label index
+-        )
+-        :
+-            surfacePatch(name, size, start, index, geometricType)
+-        {}
+-
+-        //- Deprecated(2020-01) Ostream output
+-        //  \deprecated(2020-01) - Ostream output
+-        FOAM_DEPRECATED_FOR(2020-01, "write() or operator<<")
+-        void writeDict(Ostream& os) const
+-        {
+-            write(os);
+-        }
+-};
+-
+-
+-// Global Operators
+-
+-//- Compare patches for equality
+-bool operator==(const surfacePatch& a, const surfacePatch& b);
+-
+-//- Compare patches for inequality
+-bool operator!=(const surfacePatch& a, const surfacePatch& b);
+-
+-//- Write name, geometricType, size, start
+-Ostream& operator<<(Ostream& os, const surfacePatch& obj);
+-
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-} // End namespace Foam
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-#endif
+-
+-// ************************************************************************* //
+diff -ruN a/src/HFDIBDEM/surfacePatchList.H b/src/HFDIBDEM/surfacePatchList.H
+--- a/src/HFDIBDEM/surfacePatchList.H	2026-12-24 20:21:22.185015881 -0600
++++ b/src/HFDIBDEM/surfacePatchList.H	1969-12-31 18:00:00.000000000 -0600
+@@ -1,63 +0,0 @@
+-/*---------------------------------------------------------------------------*\
+-  =========                 |
+-  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+-   \\    /   O peration     |
+-    \\  /    A nd           | www.openfoam.com
+-     \\/     M anipulation  |
+--------------------------------------------------------------------------------
+-    Copyright (C) 2011 OpenFOAM Foundation
+--------------------------------------------------------------------------------
+-License
+-    This file is part of OpenFOAM.
+-
+-    OpenFOAM is free software: you can redistribute it and/or modify it
+-    under the terms of the GNU General Public License as published by
+-    the Free Software Foundation, either version 3 of the License, or
+-    (at your option) any later version.
+-
+-    OpenFOAM is distributed in the hope that it will be useful, but WITHOUT
+-    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+-    FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-    for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with OpenFOAM.  If not, see <http://www.gnu.org/licenses/>.
+-
+-\*---------------------------------------------------------------------------*/
+-
+-
+-/*---------------------------------------------------------------------------*\
+-    Note
+-
+-    This file has been modified and extended as part of openHFDIB-DEM.
+-
+-    openHFDIB-DEM is free software: you can redistribute it and/or modify it
+-    under the terms of the GNU General Public License (Version 3) as published
+-    by the Free Software Foundation.
+-
+-    openHFDIB-DEM is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+-    or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-    for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with openHFDIB-DEM. If not, see <http://www.gnu.org/licenses/>.
+-\*---------------------------------------------------------------------------*/
+-#ifndef Foam_surfacePatchList_H
+-#define Foam_surfacePatchList_H
+-
+-#include "surfacePatch.H"
+-#include "List.H"
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-namespace Foam
+-{
+-    typedef List<surfacePatch> surfacePatchList;  //!< List of surfacePatch
+-}
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-#endif
+-
+-// ************************************************************************* //
+diff -ruN a/src/HFDIBDEM/triSurface.H b/src/HFDIBDEM/triSurface.H
+--- a/src/HFDIBDEM/triSurface.H	2026-12-24 20:21:22.185108027 -0600
++++ b/src/HFDIBDEM/triSurface.H	1969-12-31 18:00:00.000000000 -0600
+@@ -1,654 +0,0 @@
+-/*---------------------------------------------------------------------------*\
+-  =========                 |
+-  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+-   \\    /   O peration     |
+-    \\  /    A nd           | www.openfoam.com
+-     \\/     M anipulation  |
+--------------------------------------------------------------------------------
+-    Copyright (C) 2011-2016 OpenFOAM Foundation
+-    Copyright (C) 2016-2021 OpenCFD Ltd.
+--------------------------------------------------------------------------------
+-License
+-    This file is part of OpenFOAM.
+-
+-    OpenFOAM is free software: you can redistribute it and/or modify it
+-    under the terms of the GNU General Public License as published by
+-    the Free Software Foundation, either version 3 of the License, or
+-    (at your option) any later version.
+-
+-    OpenFOAM is distributed in the hope that it will be useful, but WITHOUT
+-    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+-    FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-    for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with OpenFOAM.  If not, see <http://www.gnu.org/licenses/>.
+-
+-Class
+-    Foam::triSurface
+-
+-Description
+-    Triangulated surface description with patch information.
+-
+-SourceFiles
+-    triSurface.C
+-    triSurfaceAddressing.C
+-    triSurfaceIO.C
+-    triSurfaceStitch.C
+-
+-\*---------------------------------------------------------------------------*/
+-
+-
+-/*---------------------------------------------------------------------------*\
+-    Note
+-
+-    This file has been modified and extended as part of openHFDIB-DEM.
+-
+-    openHFDIB-DEM is free software: you can redistribute it and/or modify it
+-    under the terms of the GNU General Public License (Version 3) as published
+-    by the Free Software Foundation.
+-
+-    openHFDIB-DEM is distributed in the hope that it will be useful, but
+-    WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+-    or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+-    for more details.
+-
+-    You should have received a copy of the GNU General Public License
+-    along with openHFDIB-DEM. If not, see <http://www.gnu.org/licenses/>.
+-\*---------------------------------------------------------------------------*/
+-#ifndef Foam_triSurface_H
+-#define Foam_triSurface_H
+-
+-#include "primitivePatch.H"
+-#include "PatchTools.H"
+-#include "labelledTri.H"
+-#include "boolList.H"
+-#include "bitSet.H"
+-#include "HashSet.H"
+-#include "geometricSurfacePatchList.H"
+-#include "surfacePatchList.H"
+-#include "triFaceList.H"
+-
+-
+-#include "IFstream.H"
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-namespace Foam
+-{
+-
+-// Forward Declarations
+-class Time;
+-class IOobject;
+-class IFstream;
+-class surfZone;
+-class triSurface;
+-
+-template<class Face> class MeshedSurface;
+-
+-Istream& operator>>(Istream&, triSurface&);
+-Ostream& operator<<(Ostream&, const triSurface&);
+-
+-
+-/*---------------------------------------------------------------------------*\
+-                         Class triSurface Declaration
+-\*---------------------------------------------------------------------------*/
+-
+-class triSurface
+-:
+-    public PrimitivePatch<::Foam::List<labelledTri>, pointField>
+-{
+-    // Private Typedefs
+-
+-        //- Internal mesh storage type
+-        typedef PrimitivePatch<::Foam::List<labelledTri>, pointField>
+-            MeshReference;
+-
+-
+-    // Private Data
+-
+-        //- Patch information
+-        //  (face ordering nFaces/startFace only used during reading, writing)
+-        geometricSurfacePatchList patches_;
+-
+-
+-    // Demand Driven
+-
+-        //- Edge-face addressing (sorted)
+-        mutable std::unique_ptr<labelListList> sortedEdgeFacesPtr_;
+-
+-        //- Label of face that 'owns' edge
+-        //- i.e. e.vec() is righthanded walk along face
+-        mutable std::unique_ptr<labelList> edgeOwnerPtr_;
+-
+-
+-    // Private Member Functions
+-
+-        //- Calculate sorted edgeFaces
+-        void calcSortedEdgeFaces() const;
+-
+-        //- Calculate owner
+-        void calcEdgeOwner() const;
+-
+-        //- Sort faces according to region.
+-        //  Returns patch list and sets faceMap to index of labelledTri
+-        //  inside *this.
+-        surfacePatchList calcPatches(labelList& faceMap) const;
+-
+-        //- Sets default values for patches
+-        void setDefaultPatches();
+-
+-        //- Function to stitch the triangles by removing duplicate points.
+-        //  Returns true if any points merged
+-        bool stitchTriangles
+-        (
+-            const scalar tol = SMALL,
+-            const bool verbose = false
+-        );
+-
+-        //- Read in OpenFOAM format
+-        bool readNative(Istream& is);
+-
+-        //- Write in OpenFOAM format
+-        void writeNative(Ostream& os) const;
+-
+-        //- Read in STL format
+-        bool readSTL(const fileName& filename, bool forceBinary=false);
+-
+-        //- Generic read routine for given format type.
+-        //  If the format type is "", uses the file extension.
+-        bool read
+-        (
+-            const fileName& filename,
+-            const word& fileType,
+-            const bool check = true
+-        );
+-
+-        //- Write STL ASCII format.
+-        //  Each region becomes a 'solid' 'endsolid' block.
+-        void writeSTLASCII(const fileName& filename, const bool sort) const;
+-
+-        //- Write STL BINARY format
+-        void writeSTLBINARY(const fileName& filename) const;
+-
+-        //- Write GTS (Gnu Tri Surface library) format.
+-        void writeGTS(const fileName& filename, const bool sort) const;
+-
+-
+-    // Static Private Functions
+-
+-        //- Convert faces to labelledTri. All get same region.
+-        static List<labelledTri> convertToTri
+-        (
+-            const faceList& faces,
+-            const label defaultRegion = 0
+-        );
+-
+-        //- Convert triFaces to labelledTri. All get same region.
+-        static List<labelledTri> convertToTri
+-        (
+-            const triFaceList& faces,
+-            const label defaultRegion = 0
+-        );
+-
+-        //- Return a new surface using specified pointMap and faceMap
+-        //
+-        //  \param[in] pointMap from subsetMeshMap
+-        //  \param[in] faceMap from subsetMeshMap
+-        triSurface subsetMeshImpl
+-        (
+-            const labelList& pointMap,
+-            const labelList& faceMap
+-        ) const;
+-
+-
+-protected:
+-
+-    // Protected Member Functions
+-
+-        //- Non-const access to global points
+-        pointField& storedPoints()
+-        {
+-            return const_cast<pointField&>(MeshReference::points());
+-        }
+-
+-        //- Non-const access to the faces
+-        List<labelledTri>& storedFaces()
+-        {
+-            return static_cast<List<labelledTri>&>(*this);
+-        }
+-
+-
+-public:
+-
+-    // Public Typedefs
+-
+-        //- Placeholder only, but do not remove - it is needed for GeoMesh
+-        typedef bool BoundaryMesh;
+-
+-        //- The face type (same as the underlying PrimitivePatch)
+-        typedef labelledTri face_type;
+-
+-        //- The point type (same as the underlying PrimitivePatch)
+-        typedef point point_type;
+-
+-
+-    //- Runtime type information
+-    ClassName("triSurface");
+-
+-
+-    // Static
+-
+-        //- Name of triSurface directory to use.
+-        static fileName triSurfInstance(const Time&);
+-
+-        //- Known readable file-types, including via friends or proxies
+-        static wordHashSet readTypes();
+-
+-        //- Known writable file-types, including via friends or proxies
+-        static wordHashSet writeTypes();
+-
+-        //- Can we read this file format?
+-        static bool canReadType(const word& fileType, bool verbose=false);
+-
+-        //- Can we write this file format?
+-        static bool canWriteType(const word& fileType, bool verbose=false);
+-
+-        //- Can we read this file format?
+-        static bool canRead(const fileName& name, bool verbose=false);
+-
+-
+-    // IO helpers
+-
+-        //- Return fileName.
+-        //  If fileName is relative gets treated as local to IOobject.
+-        static fileName relativeFilePath
+-        (
+-            const IOobject& io,
+-            const fileName& f,
+-            const bool isGlobal = true  //!< resolve as a global file
+-        );
+-
+-        //- Return fileName to load IOobject from.
+-        //  Fatal if the file does not exist
+-        static fileName checkFile
+-        (
+-            const IOobject& io,
+-            const bool isGlobal = true  //!< resolve as a global file
+-        );
+-
+-        //- Return fileName to load IOobject from.
+-        //  Supports optional override of fileName with "file" entry
+-        //  Fatal if the file does not exist
+-        static fileName checkFile
+-        (
+-            const IOobject& io,
+-            const dictionary& dict,
+-            const bool isGlobal = true  //!< resolve as a global file
+-        );
+-
+-        //- Use IOobject information to resolve file to load from,
+-        //- or empty if the file does not exist.
+-        static fileName findFile
+-        (
+-            const IOobject& io,
+-            const bool isGlobal = true  //!< resolve as a global file
+-        );
+-
+-        //- Use IOobject information to resolve file to load from,
+-        //- or empty if the file does not exist.
+-        //  Supports optional override of fileName with "file" entry
+-        static fileName findFile
+-        (
+-            const IOobject& io,
+-            const dictionary& dict,
+-            const bool isGlobal = true  //!< resolve as a global file
+-        );
+-
+-
+-    // Constructors
+-
+-        //- Default construct
+-        triSurface();
+-
+-        //- Copy construct
+-        triSurface(const triSurface& surf);
+-
+-        //- Move construct
+-        triSurface(triSurface&& surf);
+-
+-        //- Construct from triangles, patches, points.
+-        triSurface
+-        (
+-            const List<labelledTri>& triangles,
+-            const geometricSurfacePatchList& patches,
+-            const pointField& pts
+-        );
+-
+-        //- Construct from triangles, patches, points. Reuse storage.
+-        triSurface
+-        (
+-            List<labelledTri>& triangles,
+-            const geometricSurfacePatchList& patches,
+-            pointField& pts,
+-            const bool reuse
+-        );
+-
+-        //- Construct from triangles, points.
+-        //- Set patch names to default.
+-        triSurface
+-        (
+-            const List<labelledTri>& triangles,
+-            const pointField& pts
+-        );
+-
+-        //- Construct from triangles, points.
+-        //- Set region to 0 and default patchName.
+-        triSurface
+-        (
+-            const triFaceList& triangles,
+-            const pointField& pts
+-        );
+-
+-        //- Construct from file name (uses extension to determine type).
+-        //  Optional (positive, non-zero) point scaling is possible.
+-        explicit triSurface
+-        (
+-            const fileName& name,
+-            const scalar scaleFactor = -1
+-        );
+-
+-        //- Construct from file name with given format type.
+-        //  If the format type is "", uses the file extension.
+-        triSurface
+-        (
+-            const fileName& name,
+-            const word& fileType,
+-            const scalar scaleFactor = -1
+-        );
+-
+-        //- Construct from Istream
+-        explicit triSurface(Istream& is);
+-
+-        //- Construct from objectRegistry by reading an ".ftr" file
+-        explicit triSurface(const Time& d);
+-
+-        //- Read construct using IO to find the file location.
+-        //  Dictionary may contain the following entries:
+-        //  - \c file = alternative file name (default is dictionary name)
+-        //  - \c fileType = file format (default is from file extension)
+-        //  - \c scale (eg, 0.001: mm to m)
+-        //  .
+-        triSurface
+-        (
+-            const IOobject& io,
+-            const dictionary& dict,
+-            const bool isGlobal = true  //!< resolve as a global file
+-        );
+-
+-
+-    // Selectors
+-
+-        //- Read construct from filename with given file type
+-        static autoPtr<triSurface> New
+-        (
+-            const fileName& name,
+-            const word& fileType
+-        );
+-
+-        //- Read construct from filename (file type implicit from extension)
+-        static autoPtr<triSurface> New(const fileName& name);
+-
+-
+-    //- Destructor
+-    virtual ~triSurface();
+-
+-
+-    // Member Functions
+-
+-        void clearOut();
+-
+-        void clearTopology();
+-
+-        void clearPatchMeshAddr();
+-
+-        void swap(triSurface& surf);
+-
+-
+-    // Access
+-
+-        const geometricSurfacePatchList& patches() const noexcept
+-        {
+-            return patches_;
+-        }
+-
+-        geometricSurfacePatchList& patches() noexcept
+-        {
+-            return patches_;
+-        }
+-
+-        //- Return const access to the faces
+-        const List<labelledTri>& surfFaces() const noexcept
+-        {
+-            return static_cast<const List<labelledTri>&>(*this);
+-        }
+-
+-        //- Return edge-face addressing sorted (for edges with more than
+-        //  2 faces) according to the angle around the edge.
+-        //  Orientation is anticlockwise looking from
+-        //  edge.vec(localPoints())
+-        const labelListList& sortedEdgeFaces() const;
+-
+-        //- If 2 face neighbours: label of face where ordering of edge
+-        //  is consistent with righthand walk.
+-        //  If 1 neighbour: label of only face.
+-        //  If >2 neighbours: undetermined.
+-        const labelList& edgeOwner() const;
+-
+-
+-        //- Face area vectors (normals)
+-        const vectorField& Sf() const
+-        {
+-            return MeshReference::faceAreas();
+-        }
+-
+-        //- Face area magnitudes
+-        const scalarField& magSf() const
+-        {
+-            return MeshReference::magFaceAreas();
+-        }
+-
+-        //- Face centres
+-        const vectorField& Cf() const
+-        {
+-            return MeshReference::faceCentres();
+-        }
+-
+-
+-    // Interoperability with other surface mesh classes
+-
+-        //- Sort faces according to zoneIds
+-        //  Returns a surfZoneList and sets faceMap to index within faces()
+-        //  (i.e. map from original,unsorted to sorted)
+-        List<surfZone> sortedZones(labelList& faceMap) const;
+-
+-        //- Create a list of faces from the triFaces
+-        void triFaceFaces(List<face>& plainFaceList) const;
+-
+-
+-    // Edit
+-
+-        //- Move points
+-        virtual void movePoints(const pointField& pts);
+-
+-        //- Swap points. Similar to movePoints, but returns the old points
+-        virtual void swapPoints(pointField& pts);
+-
+-        //- Scale points. A non-positive factor is ignored.
+-        virtual void scalePoints(const scalar scaleFactor);
+-
+-        //- Check/remove duplicate/degenerate triangles
+-        void checkTriangles(const bool verbose);
+-
+-        //- Check triply (or more) connected edges.
+-        void checkEdges(const bool verbose);
+-
+-        //- Remove non-valid triangles
+-        void cleanup(const bool verbose);
+-
+-        //- Remove unused points and renumber faces in local visit order
+-        //
+-        //  \param[out] pointMap from new to old points (optional)
+-        void compactPoints
+-        (
+-            labelList& pointMap = const_cast<labelList&>(labelList::null())
+-        );
+-
+-        //- Fill faceZone with currentZone for every face reachable
+-        //  from facei without crossing edge marked in borderEdge.
+-        //  Note: faceZone has to be sized nFaces before calling this fun.
+-        void markZone
+-        (
+-            const boolList& borderEdge,
+-            const label facei,
+-            const label currentZone,
+-            labelList& faceZone
+-        ) const;
+-
+-        //- (size and) fills faceZone with zone of face. Zone is area
+-        //  reachable by edge crossing without crossing borderEdge
+-        //  (bool for every edge in surface). Returns number of zones.
+-        label markZones
+-        (
+-            const boolList& borderEdge,
+-            labelList& faceZone
+-        ) const;
+-
+-        //- Create mappings for a sub-surface
+-        //
+-        //  \param[in] include the faces to select
+-        //  \param[out] pointMap from new to old localPoints
+-        //  \param[out] faceMap from new to old localFaces
+-        template<class BoolListType>
+-        void subsetMeshMap
+-        (
+-            const BoolListType& include,
+-            labelList& pointMap,
+-            labelList& faceMap
+-        ) const
+-        {
+-            PatchTools::subsetMap(*this, include, pointMap, faceMap);
+-        }
+-
+-        //- Return a new surface subsetted on the selected faces.
+-        //
+-        //  \param[in] include the faces to select
+-        //  \param[out] pointMap from new to old localPoints
+-        //  \param[out] faceMap from new to old localFaces
+-        triSurface subsetMesh
+-        (
+-            const UList<bool>& include,
+-            labelList& pointMap,
+-            labelList& faceMap
+-        ) const;
+-
+-        //- Return a new surface subsetted on the selected faces.
+-        //
+-        //  \param[in] include the faces to select
+-        //  \param[out] pointMap from subsetMeshMap
+-        //  \param[out] faceMap from subsetMeshMap
+-        triSurface subsetMesh
+-        (
+-            const bitSet& include,
+-            labelList& pointMap,
+-            labelList& faceMap
+-        ) const;
+-
+-        //- Return a new surface subsetted on the selected faces.
+-        //
+-        //  \param[in] include the faces to select
+-        triSurface subsetMesh(const UList<bool>& include) const;
+-
+-        //- Return a new surface subsetted on the selected faces.
+-        //
+-        //  \param[in] include the faces to select
+-        triSurface subsetMesh(const bitSet& include) const;
+-
+-        //- Return a new surface subsetted on the selected patch names
+-        //
+-        //  \param[in] includeNames surface patch names to include
+-        //  \param[in] excludeNames surface patch names to exclude
+-        //
+-        //  \see Foam::stringListOps::findMatching for details about matching
+-        triSurface subsetMesh
+-        (
+-            const wordRes& includeNames,
+-            const wordRes& excludeNames = wordRes()
+-        ) const;
+-
+-        //- Swap the list of faces being addressed
+-        void swapFaces(List<labelledTri>& faceLst);
+-
+-        //- Alter contents by transferring (triangles, points) components.
+-        //  Patch information is small and therefore just copied.
+-        void transfer(triSurface& surf);
+-
+-        //- Alter contents by transferring (triangles, points) components.
+-        //  Patch information is small and therefore just copied.
+-        void transfer(MeshedSurface<labelledTri>& surf);
+-
+-
+-    // Write
+-
+-        //- Write to Ostream in simple OpenFOAM format
+-        void write(Ostream& os) const;
+-
+-        //- Generic write routine (uses extension to determine type).
+-        //  The sort option may not have an effect.
+-        void write(const fileName&, const bool sortByRegion = false) const;
+-
+-        //- Generic write routine for given format type.
+-        //  If the format type is "", uses the file extension.
+-        //  The sort option may not have an effect.
+-        void write
+-        (
+-            const fileName& filename,
+-            const word& fileType,
+-            const bool sortByRegion = false
+-        ) const;
+-
+-        //- Write to database
+-        void write(const Time& d) const;
+-
+-        //- Write some statistics
+-        void writeStats(Ostream& os) const;
+-
+-
+-    // Member Operators
+-
+-        //- Copy assignment
+-        void operator=(const triSurface& surf);
+-
+-        //- Move assignment
+-        void operator=(triSurface&& surf);
+-
+-        //- Move assignment
+-        void operator=(MeshedSurface<labelledTri>&& surf);
+-
+-
+-    // IOstream Operators
+-
+-        friend Istream& operator>>(Istream& is, triSurface& s);
+-        friend Ostream& operator<<(Ostream& os, const triSurface& s);
+-};
+-
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-} // End namespace Foam
+-
+-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+-
+-#endif
+-
+-// ************************************************************************* //

@@ -1,0 +1,3 @@
+FoamFile{version 2.0;format ascii;class volScalarField;object omega;}
+dimensions [0 0 -1 0 0 0 0]; internalField uniform 18;
+boundaryField{inlet{type cyclic;}outlet{type cyclic;}"(bed|sides)"{type omegaWallFunction;value uniform 18;}top{type inletOutlet;inletValue uniform 18;value uniform 18;}}

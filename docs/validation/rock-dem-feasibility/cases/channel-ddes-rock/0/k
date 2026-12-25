@@ -1,0 +1,3 @@
+FoamFile{version 2.0;format ascii;class volScalarField;object k;}
+dimensions [0 2 -2 0 0 0 0]; internalField uniform 2.4e-3;
+boundaryField{inlet{type cyclic;}outlet{type cyclic;}"(bed|sides)"{type kqRWallFunction;value uniform 2.4e-3;}top{type inletOutlet;inletValue uniform 2.4e-3;value uniform 2.4e-3;}}

@@ -1,0 +1,25 @@
+{
+ "date": "2026-12-24",
+ "openfoam": "v1912 patch 200626 (Ubuntu 24.04 package), double precision, 32-bit labels",
+ "openhfdib_dem_commit": "6ce246c7fa66d46f13ba01c4ffd09ce03b867d6c",
+ "lammps": 20250722,
+ "submerged_sphere_release": {
+  "diameter_m": 0.02, "cells_per_diameter": 10, "box_m": [0.1, 0.12, 0.1],
+  "fit_window_s": [0.004, 0.011],
+  "runs": [
+   {"solid_density": 2650, "acceleration": -4.552, "inviscid_unbounded": -5.139, "error_percent": -11.4, "stable": true},
+   {"solid_density": 600, "acceleration": 2.631, "inviscid_unbounded": 3.567, "error_percent": -26.2, "stable": true},
+   {"solid_density": 250, "stable": false, "observation": "velocity alternates sign and grows about 1.8x per step"},
+   {"solid_density": 120, "stable": false, "observation": "velocity alternates sign and grows about 7x per step"}
+  ]
+ },
+ "channel_ddes_rock": {"cells": 45000, "steps": 157, "end_time_s": 0.15, "serial_wall_s": 97.1, "microseconds_per_cell_step": 13.7, "turbulence": "kOmegaSSTDDES", "bodies": 1},
+ "clump_rigid_body": {"velocity_relative_error": 4.4e-15, "spin_relative_error": 2.9e-14, "spheres": 218},
+ "clump_block_sliding": {"nominal_friction": 0.5, "runs": [
+  {"spheres": 218, "spacing_over_radius": 1.5, "lattice_angle_deg": 0, "mean": 0.504, "peak": 0.826},
+  {"spheres": 218, "spacing_over_radius": 1.0, "lattice_angle_deg": 0, "mean": 0.551, "peak": 0.991},
+  {"spheres": 602, "spacing_over_radius": 1.0, "lattice_angle_deg": 0, "mean": 0.613, "peak": 1.054},
+  {"spheres": 602, "spacing_over_radius": 0.5, "lattice_angle_deg": 0, "mean": 0.500, "peak": 0.797},
+  {"spheres": 602, "spacing_over_radius": 1.0, "lattice_angle_deg": 20, "mean": 0.506, "peak": 0.530},
+  {"spheres": 1178, "spacing_over_radius": 0.5, "lattice_angle_deg": 0, "mean": 0.505, "peak": 0.816}]}
+}
