@@ -33,18 +33,31 @@ class Channel:
     top_width: float
     depth: float
     side_slope: float = 0.           # horizontal per vertical, both banks
+    dredged_top: float = 0.          # width at the surface of the dredged cut; 0 = whole channel
+    bench_depth: float = 0.          # depth over the eroded shelf beyond the cut
 
     def __post_init__(self):
         require(self.top_width > 0 and self.depth > 0 and self.side_slope >= 0, 'Channel width and depth must be positive')
-        require(self.top_width > 2 * self.side_slope * self.depth, 'Side slopes meet above the bed')
+        require(self.cut > 2 * self.side_slope * self.depth, 'Side slopes meet above the bed')
+        require(0 <= self.bench_depth < self.depth, 'The shelf must be shallower than the channel')
+
+    @property
+    def cut(self):
+        return min(self.dredged_top or self.top_width, self.top_width)
 
     @property
     def area(self):
-        return self.depth * (self.top_width - self.side_slope * self.depth)
+        return self.depth * (self.cut - self.side_slope * self.depth) + self.bench_depth * (self.top_width - self.cut)
 
     @property
     def mean_depth(self):
-        return self.area / self.top_width
+        """Of the dredged cut: a shallow shelf beyond it does not slow vessels."""
+        return self.depth * (1 - self.side_slope * self.depth / self.cut)
+
+    @property
+    def working_width(self):
+        """Width of the channel with this depth that has the full section's area."""
+        return self.area / self.mean_depth
 
 
 @dataclass(frozen=True)
@@ -92,8 +105,8 @@ def primary(channel, vessel):
     require(vessel.draft < channel.depth and vessel.beam < channel.top_width, f'{vessel.name} does not fit in the channel')
     top = limit_speed(section / channel.area, channel.mean_depth)
     speed = min(vessel.speed, .98 * top)        # displacement hulls cannot pass this limit
-    residual = lambda z: ((speed * channel.area / (channel.area - section - channel.top_width * z)) ** 2 - speed ** 2) / (2 * G) - z
-    low, high = 0., (channel.area - section) / channel.top_width * .999
+    residual = lambda z: ((speed * channel.area / (channel.area - section - channel.working_width * z)) ** 2 - speed ** 2) / (2 * G) - z
+    low, high = 0., (channel.area - section) / channel.working_width * .999
     # The physical root is the first one; bracket it by marching.
     grid = np.linspace(low, high, 2000)
     values = residual(grid)
@@ -103,7 +116,7 @@ def primary(channel, vessel):
     for _ in range(60):
         middle = (low + high) / 2
         low, high = (middle, high) if residual(middle) > 0 else (low, middle)
-    current = speed * channel.area / (channel.area - section - channel.top_width * low) - speed
+    current = speed * channel.area / (channel.area - section - channel.working_width * low) - speed
     return dict(limit_speed=top, near_limit=vessel.speed > .9 * top, drawdown=low, return_current=current)
 
 
@@ -139,6 +152,20 @@ def wake_period(speed, depth):
         k = math.sqrt(low * high)
         low, high = (k, high) if G / k * math.tanh(k * depth) > celerity ** 2 else (low, k)
     return 2 * math.pi / (low * celerity)
+
+
+def wind_power(fetch, mean_speed, onshore=.32):
+    """Yearly mean wind-wave power at a bank, W/m, for a short fetch (Shore
+    Protection Manual, deep water). Speeds follow a Rayleigh distribution.
+    `onshore` = share of time blowing onshore x mean cosine (1/2 x 2/pi for
+    winds from all directions equally)."""
+    speed = np.linspace(.25, 6 * mean_speed, 240)
+    density = math.pi / 2 * speed / mean_speed ** 2 * np.exp(-math.pi / 4 * (speed / mean_speed) ** 2)
+    stress = .71 * speed ** 1.23
+    height = .0016 * np.sqrt(G * fetch / stress ** 2) * stress ** 2 / G
+    period = .2857 * (G * fetch / stress ** 2) ** (1 / 3) * stress / G
+    power = RHO * G * height ** 2 / 16 * G * period / (4 * math.pi)
+    return float(onshore * (power * density).sum() * (speed[1] - speed[0]))
 
 
 def passage(channel, vessel, soil, waves=6., wave_factor=1.):

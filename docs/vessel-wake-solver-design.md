@@ -37,7 +37,8 @@ marsh. The vessel share must be separated out, not assumed.
 | GIWW near Sweet Lake | 2.0 m/yr | [ME-09](https://lacoast.gov/reports/project/3890854~1.pdf) |
 
 Freshwater Bayou is the best first hindcast: long record, known original section, and a later
-rock dike to compare with. No wake measurements or vessel counts were found in that report.
+rock dike to compare with. **A first hindcast is done:** see [Freshwater Bayou](freshwater-bayou.md).
+No wake measurements were found.
 
 ## 2. Architecture
 
@@ -155,7 +156,7 @@ camera count of a few weeks at the gate gives a correction factor.
 
 | Phase | Build | Exit test |
 | --- | --- | --- |
-| **1. Site screening** | Real traffic, section and retreat for one canal | Hindcasts Freshwater Bayou widening within a factor of 2 on years not used for calibration |
+| **1. Site screening** (first pass done, measured data pending) | Real traffic, section and retreat for one canal | Hindcasts Freshwater Bayou widening within a factor of 2 on years not used for calibration |
 | **2. Fixed-attitude hull** | `vesselInterFoam`, absorbing ends, hull library | Drawdown and return current within 10% of theory at low blockage, and of confined-canal model tests; three meshes agree |
 | **3. Squat and propeller** | Balance solver, thrust and swirl source | Benchmark hull squat and resistance within 10%; jet matches near-bed thruster measurements |
 | **4. Field passages** | Louisiana sections and vessels | Drawdown within 20% and wake height within 30% over at least 20 measured passages |

@@ -1,0 +1,27 @@
+{
+ "site": "Freshwater Bayou Canal, Vermilion Parish, Louisiana",
+ "status": "Assembled from public records. Replace any input marked assumed with observed data when available.",
+ "start": {"year": 1967, "width": 53, "evidence": "reported: 173 ft average bank width at completion (ME-13 report 1)"},
+ "sections": [
+  {"from": 1967, "depth": 3.7, "bottom_width": 38, "evidence": "reported: 12 x 125 ft authorised channel"},
+  {"from": 2025.7, "depth": 4.9, "bottom_width": 46, "evidence": "reported: AGMAC 16 ft deep, 150 ft bottom; Phase II complete September 2025"}
+ ],
+ "shelf_depth": {"value": 1.2, "evidence": "assumed: depth over ground lost beyond the dredged cut. Needs cross-sections"},
+ "eroding_banks": {"points": [[1967, 2], [1995, 2], [1998, 1], [2060, 1]], "evidence": "simplified: rock dikes on much of one bank or the other from 1995-1998"},
+ "traffic": {"points": [[1967, 15826], [2012, 15826], [2026, 6013]],
+  "evidence": "reported ends: 15,826 lockages/yr (Corps; year not given) and 16.5 per day, 4 Sep-25 Dec 2026 (Corps feed via lockwait.com). Timing of the fall is assumed"},
+ "wind": {"mean_speed": 5.1, "evidence": "reported: 10 kt mean at Marsh Island Tower, 2006-2020 (Windfinder)"},
+ "fleet": [
+  {"name": "Crew/supply boat", "share": 0.35, "length": 62.6, "beam": 9.8, "draft": 2.3, "block": 0.45, "speed": 5.1, "evidence": "size reported for a Barry Graham boat, the lock's busiest named operator; share and speed assumed"},
+  {"name": "Offshore supply vessel", "share": 0.20, "length": 55, "beam": 12, "draft": 3.0, "block": 0.65, "speed": 4.1, "evidence": "assumed"},
+  {"name": "Tug with one barge", "share": 0.08, "length": 85, "beam": 10.7, "draft": 2.4, "block": 0.88, "speed": 2.6, "evidence": "assumed"},
+  {"name": "Fishing/work boat", "share": 0.37, "length": 20, "beam": 6, "draft": 2.0, "block": 0.5, "speed": 3.6, "evidence": "share from 675 of 1,845 lockages without barges; size and speed assumed"}
+ ],
+ "calibrate": {"year": 1990, "width": 178, "evidence": "reported: about 583 ft by 1990 (ME-13 report 1)"},
+ "checks": [
+  {"name": "East bank survey", "from": 1995.5, "to": 2001.4, "low": 2.04, "best": 3.03, "high": 3.40, "evidence": "ME-04 reference stations; low and high are 1995-96 and 1996-98 sub-periods"},
+  {"name": "Unprotected west bank", "from": 1998, "to": 2024, "low": 1.5, "best": 2.3, "high": 3.0, "evidence": "PPL 36 proposal: 5-10 ft/yr; best is the midpoint"}
+ ],
+ "forecast": {"until": 2045, "bank_length": 5916, "evidence": "19,409 ft unprotected west bank in the PPL 36 proposal"},
+ "spread": {"traffic": 0.25, "speed": 0.12, "wave_height": 0.35, "waves": 0.3, "width": 0.08, "wind": 0.15, "shelf": 0.3, "decline_years": 6}
+}

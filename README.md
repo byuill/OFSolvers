@@ -16,7 +16,8 @@ generators. See the [riprap patch guide](docs/riprap-patch.md) and
 [development plan](docs/resolved-rock-dem-plan.md).
 
 **Experimental:** vessel wake and bank erosion screening for narrow canals, with an AIS
-traffic reader. See the [vessel wake design](docs/vessel-wake-solver-design.md).
+traffic reader. See the [vessel wake design](docs/vessel-wake-solver-design.md)
+and the first application, [Freshwater Bayou Canal](docs/freshwater-bayou.md).
 
 **New to the desktop application? Start with the [GUI README](GUI_README.md).**
 It covers installation, the workflow sidebar, first cases, live diagnostics,

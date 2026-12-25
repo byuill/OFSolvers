@@ -1,0 +1,215 @@
+{
+ "case": "wake_library/freshwater-bayou.json",
+ "causes": {
+  "wakes": {
+   "erodibility": 30.79613699838042,
+   "checks": [
+    {
+     "name": "East bank survey",
+     "observed": [
+      2.04,
+      3.03,
+      3.4
+     ],
+     "predicted": 2.2973203142606895,
+     "bounds": [
+      2.0334351710392298,
+      3.995665912002132
+     ],
+     "ratio": 0.7581915228583134,
+     "within_factor_2": true
+    },
+    {
+     "name": "Unprotected west bank",
+     "observed": [
+      1.5,
+      2.3,
+      3.0
+     ],
+     "predicted": 1.9974263435095583,
+     "bounds": [
+      1.6367708567163652,
+      3.8654129212723944
+     ],
+     "ratio": 0.8684462363085037,
+     "within_factor_2": true
+    }
+   ]
+  },
+  "wakes + wind waves": {
+   "erodibility": 13.367145422530033,
+   "checks": [
+    {
+     "name": "East bank survey",
+     "observed": [
+      2.04,
+      3.03,
+      3.4
+     ],
+     "predicted": 5.451564124494897,
+     "bounds": [
+      3.2680733814486524,
+      10.857023108408075
+     ],
+     "ratio": 1.7991960806913854,
+     "within_factor_2": true
+    },
+    {
+     "name": "Unprotected west bank",
+     "observed": [
+      1.5,
+      2.3,
+      3.0
+     ],
+     "predicted": 7.5548122662294865,
+     "bounds": [
+      3.615813479073439,
+      20.986704711706313
+     ],
+     "ratio": 3.2847009853171683,
+     "within_factor_2": false
+    }
+   ]
+  },
+  "drawdown": {
+   "erodibility": 1.1249083679989305,
+   "checks": [
+    {
+     "name": "East bank survey",
+     "observed": [
+      2.04,
+      3.03,
+      3.4
+     ],
+     "predicted": 1.7172663158868042,
+     "bounds": [
+      1.445176461338176,
+      2.0508846471593163
+     ],
+     "ratio": 0.5667545596986153,
+     "within_factor_2": true
+    },
+    {
+     "name": "Unprotected west bank",
+     "observed": [
+      1.5,
+      2.3,
+      3.0
+     ],
+     "predicted": 1.4021870141690664,
+     "bounds": [
+      1.1218988064627566,
+      1.7102772791597811
+     ],
+     "ratio": 0.6096465278995942,
+     "within_factor_2": true
+    }
+   ]
+  },
+  "wakes + drawdown": {
+   "erodibility": 1.084483153236539,
+   "checks": [
+    {
+     "name": "East bank survey",
+     "observed": [
+      2.04,
+      3.03,
+      3.4
+     ],
+     "predicted": 1.7351591668080877,
+     "bounds": [
+      1.4703185249603556,
+      2.094562415586978
+     ],
+     "ratio": 0.5726597910257716,
+     "within_factor_2": true
+    },
+    {
+     "name": "Unprotected west bank",
+     "observed": [
+      1.5,
+      2.3,
+      3.0
+     ],
+     "predicted": 1.4200914432777538,
+     "bounds": [
+      1.1527758632518974,
+      1.7441040115544142
+     ],
+     "ratio": 0.6174310622946756,
+     "within_factor_2": true
+    }
+   ]
+  },
+  "wind waves": {
+   "erodibility": 26.89476985432186,
+   "checks": [
+    {
+     "name": "East bank survey",
+     "observed": [
+      2.04,
+      3.03,
+      3.4
+     ],
+     "predicted": 11.772332003803255,
+     "bounds": [
+      8.211297143842975,
+      17.141366189105714
+     ],
+     "ratio": 3.885258087063781,
+     "within_factor_2": false
+    },
+    {
+     "name": "Unprotected west bank",
+     "observed": [
+      1.5,
+      2.3,
+      3.0
+     ],
+     "predicted": 24.831550019500543,
+     "bounds": [
+      16.37707920803346,
+      32.77259126241902
+     ],
+     "ratio": 10.79632609543502,
+     "within_factor_2": false
+    }
+   ]
+  }
+ },
+ "forecast": {
+  "wakes": {
+   "width_now": 266.53350185339514,
+   "retreat_m": {
+    "Today's traffic, vessels at their old speeds": 16.552446690068848,
+    "Today's traffic, vessels speed up in deeper water": 55.77235595058585,
+    "Channel never deepened": 16.227923023072492,
+    "Traffic back to 15,826 a year": 43.41342894830535,
+    "Intended speeds cut 20%": 8.201716502469878,
+    "6-knot limit": 3.3201501912218987
+   }
+  },
+  "drawdown": {
+   "width_now": 242.5102577273295,
+   "retreat_m": {
+    "Today's traffic, vessels at their old speeds": 4.658466952014152,
+    "Today's traffic, vessels speed up in deeper water": 16.03725995986477,
+    "Channel never deepened": 10.445031697661932,
+    "Traffic back to 15,826 a year": 12.123743867792996,
+    "Intended speeds cut 20%": 4.423507937242022,
+    "6-knot limit": 2.956457596890999
+   }
+  },
+  "wakes + drawdown": {
+   "width_now": 243.2451822395811,
+   "retreat_m": {
+    "Today's traffic, vessels at their old speeds": 5.069572660534931,
+    "Today's traffic, vessels speed up in deeper water": 17.35742617190712,
+    "Channel never deepened": 10.61447069190865,
+    "Traffic back to 15,826 a year": 13.195615787367473,
+    "Intended speeds cut 20%": 4.5302941001068575,
+    "6-knot limit": 2.9651033504245277
+   }
+  }
+ }
+}
