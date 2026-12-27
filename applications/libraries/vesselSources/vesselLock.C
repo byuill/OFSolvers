@@ -40,6 +40,7 @@ Foam::fv::vesselLock::vesselLock
 )
 :
     cellSetOption(name, modelType, dict, mesh),
+    speed_(coeffs_, -coeffs_.getOrDefault<scalar>("velocity", 0)),
     lastIndex_(-1),
     solid_
     (
@@ -93,6 +94,16 @@ bool Foam::fv::vesselLock::read(const dictionary& dict)
     approach_ = coeffs_.getOrDefault<scalar>("approach", width_);
     smear_ = coeffs_.getOrDefault<scalar>("smear", 0.4);
     interval_ = coeffs_.getOrDefault<label>("interval", 10);
+    hullLow_ = vector2D(GREAT, GREAT);
+    hullHigh_ = vector2D(-GREAT, -GREAT);
+    if (coeffs_.found("hullBox"))
+    {
+        const List<vector2D> box(coeffs_.lookup("hullBox"));
+        if (box.size() != 2)
+            FatalIOErrorInFunction(coeffs_) << "hullBox needs two corners" << exit(FatalIOError);
+        hullLow_ = box[0];
+        hullHigh_ = box[1];
+    }
 
     const dictionary& all = coeffs_.subDict("gates");
     gates_.clear();
@@ -253,7 +264,7 @@ void Foam::fv::vesselLock::addSup
 )
 {
     setGates();
-    const scalar at = centre_ + velocity_*clock();
+    const scalar at = place();
     const scalar dt = mesh_.time().deltaTValue();
     const scalarField& V = mesh_.V();
     scalarField& diag = eqn.diag();
@@ -273,7 +284,7 @@ void Foam::fv::vesselLock::addSup
         {
             // Blend to the wall velocity by the solid share within one step.
             const scalar c = s/(1 - s + 1e-4)/dt*rho[celli]*V[celli];
-            U.x() += velocity_;
+            U.x() += velocity();
             diag[celli] -= c;
             source[celli] -= c*U;
         }
@@ -293,7 +304,7 @@ void Foam::fv::vesselLock::report
     const vectorField& U
 )
 {
-    const scalar at = centre_ + velocity_*clock();
+    const scalar at = place();
     const scalar top = gMax(mesh_.points().component(vector::Z)());
     const scalar reach = 0.5*width_/Foam::cos(constant::mathematical::pi/6);
     const label n = gates_.size();
@@ -305,6 +316,12 @@ void Foam::fv::vesselLock::report
         const scalar x = mesh_.C()[celli].x() - at;
         const scalar y = mag(mesh_.C()[celli].y());
         if (y > 0.4*width_) continue;
+        const point& at0 = mesh_.C()[celli];
+        if
+        (
+            at0.x() > hullLow_.x() && at0.x() < hullHigh_.x()
+         && at0.y() > hullLow_.y() && at0.y() < hullHigh_.y()
+        ) continue;
         const scalar V = mesh_.V()[celli];
         const scalar w = V*min(rho[celli]/1000.0, scalar(1));
         if (mag(x) < 0.5*length_ - 1.1*reach)
@@ -334,7 +351,7 @@ void Foam::fv::vesselLock::report
             if (s > 1.05*reach && s < 1.3*reach)
             {
                 slab[i] += mesh_.V()[celli];
-                Q[i] += (U[celli].x() - velocity_)*mesh_.V()[celli]
+                Q[i] += (U[celli].x() - velocity())*mesh_.V()[celli]
                     *min(rho[celli]/1000.0, scalar(1));
             }
         }

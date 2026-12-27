@@ -32,6 +32,10 @@ MOTION = [('speed', 'Speed through the water (m/s)', 2.2, 0, 15, 2, '0 holds the
           ('offset', 'Sailing line off the centreline (m)', 0, -200, 200, 2, 'Anything but 0 models both sides of the canal')]
 VESSEL = [('length', 'Length (m)', 59.4, 2, 500, 2, ''), ('beam', 'Beam (m)', 10.7, 1, 80, 2, ''),
           ('draft', 'Draft (m)', 2.7, .2, 20, 2, ''), ('freeboard', 'Hull height above water (m)', 1.5, .2, 20, 2, '')]
+RESHAPE = [('years', 'Years to cover', 0, 0, 1000, 2, '0 keeps the channel shape', 1), ('steps', 'Steps along the way', 4, 1, 100, 0, 'The flow is worked out again at each step. Fast change adds up to twice as many more', 1),
+           ('bank_strength', 'Bank strength, undrained (kPa)', 5, .1, 500, 2, 'Weak marsh soils are often only a few kPa', 1e3), ('bank_weight', 'Wet density of the bank (kg/m³)', 1500, 1001, 2600, 0, '', 1),
+           ('bank_top', 'Bank height above water (m)', .5, .01, 20, 2, '', 1), ('overhang', 'Undercut that stands before falling (m)', .3, 0, 10, 2, '', 1),
+           ('debris', 'Share of fallen soil left at the toe', .5, 0, 1, 2, '', 1)]
 PROPELLER = [('radius', 'Propeller radius (m)', .9, .1, 5, 2, ''), ('depth', 'Shaft depth below still water (m)', 1.6, .1, 20, 2, ''),
              ('spacing', 'Distance between two shafts (m)', 0, 0, 30, 2, '0 for a single propeller'),
              ('thrust', 'Thrust per propeller (kN)', 0, 0, 5000, 1, '0 makes thrust follow the hull drag')]
@@ -41,6 +45,7 @@ LOCK = [('length', 'Chamber length, gate to gate (m)', 182.9, 5, 2000, 2, ''), (
         ('centre', 'Chamber centre at the start, ahead of the vessel (m)', 140, -5000, 5000, 1, ''),
         ('duration', 'Time to simulate (s)', 165, 1, 86400, 1, ''), ('frames', 'Save the flow every (s), for a movie', 2, 0, 3600, 1, '0 saves only the end')]
 SEDIMENT = [('grain', 'Grain size (mm)', .03, .0005, 50, 4, '', 1e-3), ('settling', 'Settling speed (mm/s)', .5, 0, 500, 4, 'Include clumping for mud. 0 uses the grain size', 1e-3),
+            ('duration', 'Time to follow the sediment (s)', 0, 0, 86400, 1, '0 follows it until the ground has passed the whole model', 1),
             ('exponent', 'Erosion exponent', 1, .1, 5, 2, '1 for mud, about 1.5 for sand', 1),
             ('grain_density', 'Grain density (kg/m³)', 2650, 1001, 8000, 0, '', 1)]
 SUPPLY = [('initial', 'Already in the water (kg/m³)', .05, 0, 500, 4, '', 1), ('ahead', 'Arriving from ahead (kg/m³)', .05, 0, 500, 4, 'Carried in through the open boundary ahead', 1),
@@ -56,7 +61,7 @@ MESH = [('cell', 'Cell length (m)', 1.5, .02, 50, 3, ''), ('cell_y', 'Cell width
 KINDS = [('Sector', 'sector'), ('Miter', 'miter'), ('Sliding', 'slide'), ('Lift', 'lift')]
 HULLS = [('Barge', 'barge'), ('Pushed tow', 'tow'), ('Workboat', 'workboat'), ('No vessel (lock only)', 'none')]
 EXAMPLES = [('Barge in a canal', 'barge.json'), ('Workboat, sloping banks', 'workboat.json'), ('Workboat through a lock', 'lock-passage.json'),
-            ('Lock filling', 'lock-filling.json'), ('Lock filling with sediment', 'lock-sediment.json'), ('Barge eroding a canal', 'barge-sediment.json')]
+            ('Full lockage: enter, rise, leave', 'lock-full-cycle.json'), ('Lock filling', 'lock-filling.json'), ('Lock filling with sediment', 'lock-sediment.json'), ('Barge eroding a canal', 'barge-sediment.json'), ('Canal reshaped over years', 'barge-reshaping.json')]
 
 
 def timetable(start, moves):
@@ -82,6 +87,47 @@ def moves_from(opening):
     """The reverse of `timetable`."""
     points = [(t, 100 * o) for t, o in opening]
     return points[0][1], [(t0, o1, abs(o1 - o0) / (t1 - t0)) for (t0, o0), (t1, o1) in zip(points, points[1:]) if o1 != o0]
+
+
+class Table(QWidget):
+    """A short list of numbers with buttons to add and remove rows."""
+    changed = pyqtSignal()
+
+    def __init__(self, columns, rows):
+        super().__init__()
+        layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); self.columns = columns
+        self.table = QTableWidget(0, len(columns)); self.table.setHorizontalHeaderLabels(columns); self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); self.table.setMinimumHeight(150); layout.addWidget(self.table)
+        row = QHBoxLayout(); add, drop = QPushButton('Add a row'), QPushButton('Remove selected'); row.addWidget(add); row.addWidget(drop); layout.addLayout(row)
+        add.clicked.connect(self.add); drop.clicked.connect(self.remove); self.table.itemChanged.connect(self.changed); self.show_rows(rows)
+
+    def show_rows(self, rows):
+        self.table.blockSignals(True); self.table.setRowCount(0)
+        for values in rows:
+            self.table.insertRow(self.table.rowCount())
+            for c, value in enumerate(values):
+                self.table.setItem(self.table.rowCount() - 1, c, QTableWidgetItem(f'{value:.8g}'))
+        self.table.blockSignals(False); self.changed.emit()
+
+    def add(self):
+        at = self.table.currentRow() + 1 or self.table.rowCount(); self.table.blockSignals(True); self.table.insertRow(at)
+        for c in range(len(self.columns)):
+            above = self.table.item(at - 1, c) if at else None
+            self.table.setItem(at, c, QTableWidgetItem(above.text() if above else '0'))
+        self.table.blockSignals(False); self.changed.emit()
+
+    def remove(self):
+        if self.table.rowCount():
+            self.table.removeRow(self.table.currentRow() if self.table.currentRow() >= 0 else self.table.rowCount() - 1); self.changed.emit()
+
+    def read(self):
+        try:
+            rows = [tuple(float(self.table.item(r, c).text()) for c in range(len(self.columns))) for r in range(self.table.rowCount())]
+        except (AttributeError, ValueError):
+            raise ValueError('Every table cell needs a number')
+        if not all(math.isfinite(q) for row in rows for q in row):
+            raise ValueError('Every table cell needs a number')
+        return rows
 
 
 class GateEditor(QGroupBox):
@@ -232,9 +278,12 @@ class VesselTab(QWidget):
         return form
 
     def _channel_page(self):
-        page = self._page('Channel'); self.shape = QComboBox(); self.shape.addItems(['Trapezoid', 'Rectangle']); self.shape.setCurrentIndex(1)
+        page = self._page('Channel'); self.shape = QComboBox(); self.shape.addItems(['Trapezoid', 'Rectangle', 'Surveyed']); self.shape.setCurrentIndex(1)
         group = QGroupBox('Channel section'); form = QFormLayout(group); form.addRow('Shape', self.shape)
         add_fields(form, CHANNEL, self.plain, self.changed); page.addWidget(group)
+        self.survey_group = QGroupBox('Surveyed half section, from the centreline to above water'); form = QFormLayout(self.survey_group)
+        self.survey = Table(['From centre (m)', 'Level (m, below water is minus)'], [(0, -4), (10, -3.9), (14, -3.2), (18, -1.6), (21, -.6), (22.5, 0), (24, .6)])
+        self.survey.changed.connect(self.changed); form.addRow(self.survey); page.addWidget(self.survey_group)
         self.shape.currentIndexChanged.connect(self._toggle); self.shape.currentIndexChanged.connect(self.changed)
         page.addStretch()
 
@@ -245,11 +294,15 @@ class VesselTab(QWidget):
             self.hull_kind.addItem(label, key)
         form.addRow('Type', self.hull_kind); add_fields(form, VESSEL, self.hull, self.changed); page.addWidget(group)
         form = self._group(page, 'Motion', MOTION, self.plain)
+        self.rise = QCheckBox('Let the vessel rise, sink and trim with the chamber (lock only)'); form.addRow(self.rise)
+        self.stops_group = QGroupBox('Speed timetable (lock only): slow, stop and set off again'); inner = QFormLayout(self.stops_group)
+        self.stops = Table(['Time (s)', 'Speed (m/s)'], []); self.stops.changed.connect(self.changed); inner.addRow(self.stops)
+        page.addWidget(self.stops_group)
         self.balance = QCheckBox('Let the vessel sink and trim until it balances'); self.balance.setChecked(True); form.addRow(self.balance)
         self.balance.setToolTip('Without a lock. Takes about three times as long')
         self.use_prop = QCheckBox('Include propellers'); page.addWidget(self.use_prop)
         self.prop_group = QGroupBox('Propellers'); form = QFormLayout(self.prop_group); add_fields(form, PROPELLER, self.prop, self.changed); page.addWidget(self.prop_group)
-        for signal in (self.hull_kind.currentIndexChanged, self.balance.toggled, self.use_prop.toggled):
+        for signal in (self.hull_kind.currentIndexChanged, self.balance.toggled, self.rise.toggled, self.use_prop.toggled):
             signal.connect(self._toggle); signal.connect(self.changed)
         page.addStretch()
 
@@ -272,7 +325,10 @@ class VesselTab(QWidget):
         self.sediment_body = QWidget(); body = QVBoxLayout(self.sediment_body); body.setContentsMargins(0, 0, 0, 0); page.addWidget(self.sediment_body)
         note = QLabel('Defaults are placeholders for soft mud, not measurements. Use values from your site before relying on amounts.'); note.setWordWrap(True); body.addWidget(note)
         self._group(body, 'Sediment', SEDIMENT, self.sediment); self._group(body, 'Supply through the water and open ends', SUPPLY, self.sediment)
-        self._group(body, 'Bed and banks as a source', BED, self.sediment)
+        form = self._group(body, 'Bed and banks as a source', BED, self.sediment)
+        self.rolling = QCheckBox('Grains also roll along the bed (sand and gravel)'); self.rolling.toggled.connect(self.changed); form.addRow(self.rolling)
+        self.reshape_group = QGroupBox('Reshape the channel over time (without a lock)'); form = QFormLayout(self.reshape_group)
+        add_fields(form, RESHAPE, self.sediment, self.changed); body.addWidget(self.reshape_group)
         self.use_sediment.toggled.connect(self._toggle); self.use_sediment.toggled.connect(self.changed); page.addStretch()
 
     def _mesh_page(self):
@@ -284,7 +340,9 @@ class VesselTab(QWidget):
     def _toggle(self, *_):
         if not hasattr(self, 'cores'):
             return
-        self.plain['side_slope'].setEnabled(self.shape.currentText() == 'Trapezoid')
+        self.plain['side_slope'].setEnabled(self.shape.currentText() == 'Trapezoid'); surveyed = self.shape.currentText() == 'Surveyed'
+        self.survey_group.setVisible(surveyed); self.plain['width'].setEnabled(not surveyed); self.plain['depth'].setEnabled(not surveyed)
+        lock = self.use_lock.isChecked(); self.rise.setEnabled(lock); self.stops_group.setVisible(lock); self.reshape_group.setEnabled(not lock)
         vessel = self.hull_kind.currentData() != 'none'
         for box in self.hull.values():
             box.setEnabled(vessel)
@@ -306,6 +364,12 @@ class VesselTab(QWidget):
                     hull=hull, offset=p['offset'].value(), full=bool(p['offset'].value()) or self.extras.get('full', False),
                     cell=p['cell'].value(), cell_y=p['cell_y'].value(), cell_z=p['cell_z'].value(), settle=p['settle'].value(),
                     attitudes=5 if self.balance.isChecked() else 1, processors=self.cores.value(), propeller=None, lock=None, sediment=None, domain=())
+        if self.shape.currentText() == 'Surveyed':
+            points = self.survey.read()
+            case.update(self.loaded_shape[1] if points == self.loaded_shape[0] else vc.survey(points))
+        if lock and kind != 'none' and speed:
+            case['speeds'] = tuple(self.stops.read())
+        case['rise'] = bool(lock and kind != 'none' and self.rise.isChecked())
         if kind != 'none' and self.use_prop.isChecked():
             q, s = self.prop, self.prop['spacing'].value() / 2
             case['propeller'] = dict(radius=q['radius'].value(), depth=q['depth'].value(), thrust=1000 * q['thrust'].value(),
@@ -317,10 +381,11 @@ class VesselTab(QWidget):
                 q['centre'] = 0.
             case['lock'] = dict(q, levels=tuple(self.levels[k].value() for k in ('astern', 'chamber', 'ahead')), gates=[g.gate(q['length']) for g in self.gates])
         if self.use_sediment.isChecked():
-            case['sediment'] = {f[0]: float(f'{self.sediment[f[0]].value() * f[7]:.10g}') for f in SEDIMENT + SUPPLY + BED}
+            case['sediment'] = {f[0]: float(f'{self.sediment[f[0]].value() * f[7]:.10g}') for f in SEDIMENT + SUPPLY + BED + RESHAPE}
+            case['sediment'].update(rolling=self.rolling.isChecked(), steps=int(self.sediment['steps'].value()), years=0. if lock else self.sediment['years'].value())
         return case
 
-    extras = {}
+    extras, loaded_shape = {}, (None, None)
 
     def case(self):
         return vc.from_dict(json.loads(json.dumps(self.settings())))
@@ -329,11 +394,15 @@ class VesselTab(QWidget):
         """Fill the page from a case. Settings this page does not show are kept."""
         self.loading = True
         shown = {'speed', 'current', 'width', 'depth', 'side_slope', 'roughness', 'hull', 'offset', 'cell', 'cell_y', 'cell_z', 'settle',
-                 'attitudes', 'processors', 'propeller', 'lock', 'sediment', 'domain'}
+                 'attitudes', 'processors', 'propeller', 'lock', 'sediment', 'domain', 'speeds', 'rise', 'bed_shape', 'bank_shape'}
         self.extras = {k: v for k, v in asdict(case).items() if k not in shown}
         for key in ('speed', 'current', 'width', 'depth', 'roughness', 'offset', 'cell', 'cell_y', 'cell_z', 'settle'):
             self.plain[key].setValue(getattr(case, key))
-        self.shape.setCurrentText('Trapezoid' if case.side_slope else 'Rectangle')
+        self.shape.setCurrentText('Surveyed' if case.bed_shape or case.bank_shape else 'Trapezoid' if case.side_slope else 'Rectangle')
+        if case.bed_shape or case.bank_shape:
+            self.survey.show_rows([tuple(round(float(q), 4) for q in row) for row in vc.section(case)[::4]])
+            self.loaded_shape = (self.survey.read(), {k: getattr(case, k) for k in ('width', 'depth', 'side_slope', 'bed_shape', 'bank_shape')})
+        self.stops.show_rows(case.speeds); self.rise.setChecked(case.rise)
         if case.side_slope:
             self.plain['side_slope'].setValue(case.side_slope)
         if case.domain:
@@ -357,7 +426,8 @@ class VesselTab(QWidget):
                 editor.show_gate(gate)
         self.use_sediment.setChecked(bool(case.sediment))
         if case.sediment:
-            for f in SEDIMENT + SUPPLY + BED:
+            self.rolling.setChecked(case.sediment.rolling)
+            for f in SEDIMENT + SUPPLY + BED + RESHAPE:
                 self.sediment[f[0]].setValue(getattr(case.sediment, f[0]) / f[7])
         self.loading = False; self._toggle(); self.refresh()
 
@@ -403,7 +473,7 @@ class VesselTab(QWidget):
         fig = self.figure; fig.clear(); rows = 3 if case.lock else 2
         axes = fig.subplots(rows, 1, height_ratios=[1.3, 1, .9][:rows])
         plan, cross = axes[0], axes[1]; half = case.width / 2; h, k = case.hull, case.lock
-        lay = vc.layout(case)['x']; x0, x1 = lay[:2]; at = k.centre - case.speed * t if k else 0
+        lay = vc.layout(case)['x']; x0, x1 = lay[:2]; at = k.centre - case.distance(t) if k else 0
         # Along the canal, in the frame of the lock so that the vessel is seen to move.
         shift = -at if k and case.speed else 0
         low, high = ((-k.length / 2 - k.wall - 40, k.length / 2 + k.wall + 40) if k and case.speed else (x0, x1))
@@ -434,8 +504,8 @@ class VesselTab(QWidget):
             plan.set_aspect('equal', adjustable='box')
         s, d = case.side_slope, case.depth; top = max(1.5, h.freeboard if h.kind != 'none' else 0, k.top if k else 0) + .3
         cross.add_patch(Rectangle((-half - s * top - 2, -d - .15 * d - .2), 2 * half + 2 * s * top + 4, d + .15 * d + .2 + top, color=LAND))
-        cross.add_patch(Polygon([(-half - s * top, top), (half + s * top, top), (case.toe, -d), (-case.toe, -d)], color='white'))
-        cross.add_patch(Polygon([(-half, 0), (half, 0), (case.toe, -d), (-case.toe, -d)], color=WATER))
+        line = vc.section(case, top); line = np.vstack([line, line[::-1] * [-1, 1]]); cross.add_patch(Polygon(line, color='white', lw=0))
+        cross.add_patch(Polygon(np.column_stack([line[:, 0], np.minimum(line[:, 1], 0)]), color=WATER, lw=0)); half = max(half, line[line[:, 1] <= 0.01, 0].max())
         if k:
             for side in (1, -1):
                 cross.add_patch(Rectangle((k.width / 2 if side > 0 else -half - s * top, -d), half + s * top - k.width / 2, d + k.top, color=WALL, alpha=.55))

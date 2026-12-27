@@ -25,7 +25,9 @@ Foam::fv::vesselWaveDamping::vesselWaveDamping
     const fvMesh& mesh
 )
 :
-    cellSetOption(name, modelType, dict, mesh)
+    cellSetOption(name, modelType, dict, mesh),
+    speed_(coeffs_, 0),
+    clockStart_(coeffs_.getOrDefault<scalar>("clockStart", 0))
 {
     read(dict);
     fieldNames_.setSize(1, "U");
@@ -57,6 +59,8 @@ void Foam::fv::vesselWaveDamping::addSup
 {
     // F = -c (U - velocity), implicit. Signs are for a matrix on the
     // right-hand side of the momentum equation.
+    if (coeffs_.found("speeds"))
+        velocity_ = vector(-speed_.speed(mesh_.time().value() - clockStart_), 0, 0);
     const scalarField& V = mesh_.V();
     scalarField& diag = eqn.diag();
     vectorField& source = eqn.source();

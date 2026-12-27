@@ -103,7 +103,7 @@ def test_lock_gates_and_levels(tmp_path):
     path = tmp_path / 'case.json'; path.write_text(v.json.dumps(data))
     c = v.load(path)
     files, _ = v.case_files(c)
-    assert 'type miter; x 20' in files['system/fvOptions'] and 'waveDamping' not in files['system/fvOptions']
+    assert 'type miter; x 20' in files['system/fvOptions']
     assert 'hull' not in files['system/snappyHexMeshDict'].split('geometry')[1].split('castellated')[0]
     assert 'p_rgh 4905 ' in files['system/setFieldsDict']
     path.write_text(v.json.dumps({**v.json.loads(v.json.dumps(v.asdict(c)))}))
@@ -115,3 +115,53 @@ def test_lock_gates_and_levels(tmp_path):
         path.write_text(v.json.dumps({**data, **bad}))
         with pytest.raises(ValueError):
             v.load(path)
+
+
+def test_vessel_can_slow_stop_and_leave():
+    lock = v.Lock(length=60, width=12, floor=-4, top=2, levels=(0., 0., .5), gates=(v.Gate(-30.), v.Gate(30.)))
+    c = Case(speed=1.2, speeds=((0, 1.2), (30, 1.2), (70, 0), (200, 0), (220, 1.)), rise=True, width=30, depth=4, domain=(-100, 120),
+             hull=Hull(kind='workboat', length=20, beam=6, draft=1.6), cell=.5, lock=lock)
+    assert c.distance(30) == pytest.approx(36) and c.distance(70) == pytest.approx(60) and c.distance(230) == pytest.approx(80)
+    files, _ = v.case_files(c)
+    assert 'vesselFrame' in files['system/fvOptions'] and 'movingWallVelocity' in files['0.orig/U'] and '(70 (0 0 0))' in files['0.orig/U'].replace('-0', '0')
+    assert 'dynamicMotionSolverFvMesh' in files['constant/dynamicMeshDict']
+    with pytest.raises(ValueError):
+        v.replace(c, speeds=())                                     # unequal levels at steady speed
+    with pytest.raises(ValueError):
+        v.replace(c, sediment=v.Sediment())
+
+
+def test_survey_is_reproduced_and_mesh_points_follow_it():
+    points = [(0, -4), (10, -3.8), (15, -2), (18, -1), (25, -.5), (30, .6)]
+    c = Case(**v.survey(points), hull=Hull(draft=2.), cell_y=.3)
+    line = v.section(c, .5)
+    y = np.linspace(0, 27, 60); order = np.argsort(line[:, 0])
+    assert abs(np.interp(y, line[order, 0], line[order, 1]) - np.interp(y, *zip(*points))).max() < .3
+    hull_side = np.array([[0, 1., -3.], [5, 2., 0.], [5, 2., .5]])
+    assert np.allclose(v.reshape(c, hull_side)[1:], hull_side[1:])   # the water surface band is not lifted
+    bank = np.array([[0, c.width / 2 + c.side_slope * z, z] for z in (-1.5, -.7)])
+    assert np.allclose(v.reshape(c, bank)[:, 1], np.interp([-1.5, -.7], [p[1] for p in points[1:]], [p[0] for p in points[1:]]), atol=.35)
+
+
+def test_banks_fall_when_too_tall_or_undercut():
+    soil = v.Sediment(bank_strength=20000., bank_top=.5, overhang=.3)
+    c = Case(sediment=soil)
+    assert v.collapse(c, ())[1] == 0                                # 4.5 m of firm soil stands
+    weak = v.replace(c, sediment=v.replace(soil, bank_strength=5000.))
+    shape, fallen = v.collapse(weak, ())
+    assert fallen > 5 and v.collapse(weak, shape)[1] < .05 * fallen  # and the new face holds
+    just = v.replace(c, sediment=v.replace(soil, bank_strength=7200.))
+    assert v.collapse(just, ())[1] == 0 and v.collapse(just, (), drop=2.)[1] > 0   # fast drawdown is the trigger
+    undercut = ((-4., 1.), (-3., 1.), (-2.9, 0.), (.5, 0.))
+    shape, fallen = v.collapse(c, undercut)
+    assert np.interp(.4, *zip(*shape)) == pytest.approx(.7, abs=.02) and fallen > 0
+
+
+def test_next_shape_keeps_eroded_soil_on_the_books():
+    soil = v.Sediment(bank_strength=1e6, overhang=10., bed_layer=5.)
+    c = Case(sediment=soil, side_slope=1.)
+    bed = dict(y=np.linspace(.5, c.toe - .5, 30), profile=np.full(30, -1e-5)); z = np.linspace(-3.9, -.1, 25)
+    bank = dict(z=z, profile=np.full(25, -2e-5))
+    shape, fallen = v.next_shape(c, dict(bed=bed, bankPort=bank), 10000)
+    new = v.replace(c, **shape)
+    assert fallen == 0 and new.area - c.area == pytest.approx(2 * (.1 * c.toe + .2 * 2 ** .5 * 4), rel=.06)

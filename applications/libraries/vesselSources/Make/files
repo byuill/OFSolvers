@@ -1,3 +1,6 @@
+vesselRiseMotionSolver.C
+vesselFrame.C
+vesselRisePointPatchVectorField.C
 vesselLock.C
 vesselAirLimit.C
 vesselMonitor.C

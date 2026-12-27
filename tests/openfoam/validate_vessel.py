@@ -8,6 +8,7 @@
 3. Absorbing ends: a surge decays instead of bouncing.
 4. Sediment: mass is conserved, and a bed that moves past the vessel keeps an exact ledger.
 5. Lock: every gate type holds back half a metre of water, and passes it once open.
+6. Rising: a moored vessel follows the water level as its chamber fills.
 """
 import re
 import sys
@@ -80,7 +81,7 @@ def main():
         late[damped] = float(np.ptp(h[:, 1] + h[:, 4]))
     passed.append(check('absorbing ends', late[True] < .35 * late[False], f'late surge force {late[True]:.0f} N, without them {late[False]:.0f} N'))
     # Open ends, erodible bed and moving bed together; the ledger must account for every kilogram.
-    q = v.Sediment(initial=.1, ahead=.2, bed_stress=.05, bank_stress=.05, bed_rate=1e-3, bank_rate=1e-3)
+    q = v.Sediment(initial=.1, ahead=.2, bed_stress=.05, bank_stress=.05, bed_rate=1e-3, bank_rate=1e-3, grain=5e-5, rolling=True)
     case = replace(base, speed=1., side_slope=1.5, iterations=80, sediment=q)
     folder = v.build(case, work / 'sediment')
     v.solve(case, folder, 20, solver='sedimentInterFoam')
@@ -105,6 +106,18 @@ def main():
         # Leak from the rise of the chamber: flow beside a gate also counts waves in the pool.
         leak, passed_on = 300 * abs(h['chamber'][shut][-1] - h['chamber'][0]) / h['time'][shut][-1], flow[-1]
         passed.append(check(f'{kind} gate', leak < .02 * passed_on and passed_on > 3, f'{leak:.3f} m3/s shut, {passed_on:.1f} m3/s just after opening'))
+    # A moored vessel must rise with the chamber.
+    gates = v.Gate(-20., thickness=2.), v.Gate(20., thickness=2., opening=((0., 0.), (3., 0.), (30., 1.)))
+    lock = v.Lock(length=40, width=10, floor=-3.5, top=1.6, gates=gates, levels=(0., 0., .36), duration=60.)
+    case = v.Case(speed=0., width=18, depth=3.5, cell=1., cell_y=.7, cell_z=.12, domain=(-50., 50.), lock=lock, rise=True,
+                  hull=v.Hull(kind='barge', length=14, beam=5, draft=1.2, freeboard=1.2))
+    folder = v.build(case, work / 'rise')
+    v.solve(case, folder, case.duration)
+    t, up, trim, lift = v.rise_history(folder); h = v.lock_history(folder)
+    level = np.interp(t - 7, h['time'], h['chamber'])                # the hull follows about seven seconds behind
+    late = t > 25
+    passed.append(check('vessel rises', abs(up - level)[late].mean() < .06 and abs(up[-1] - .36) < .04,
+                        f'ends {up[-1]:.3f} m up for a 0.36 m lift; follows the chamber within {abs(up - level)[late].mean():.3f} m on average'))
     sys.exit(0 if all(passed) else 1)
 
 

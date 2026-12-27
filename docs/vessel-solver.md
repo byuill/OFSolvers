@@ -26,9 +26,11 @@ python visualize_vessel.py barge --output barge.mp4
 | --- | --- |
 | `barge.json` | 59 m barge in a 45 m canal, finds its own sinkage and trim |
 | `workboat.json` | Twin-propeller boat, banks sloping 1 in 3 |
+| `lock-full-cycle.json` | Vessel enters, stops, rises with the chamber and leaves |
 | `lock-filling.json` | Chamber fills through opening sector gates |
 | `lock-passage.json` | Boat enters, gates close behind it and open ahead |
 | `barge-sediment.json` | Barge passage with bed and bank erosion and shoaling |
+| `barge-reshaping.json` | Canal section changing over ten years |
 | `lock-sediment.json` | Muddy water filling a chamber |
 
 ## What it models
@@ -75,21 +77,27 @@ Add a `lock` and a fixed `domain` to a case:
 `postProcessing/lock/*/lock.dat` records each gate's opening, the level on both sides, its flow,
 and the chamber level.
 
-**Two ways to use it.** With `speed` 0, pools at each end hold their levels and the chamber
-fills or empties, with or without a vessel held in it. With a speed, the lock travels past the
-vessel, and all water levels must be equal.
+**Three ways to use it**
+
+- `speed` 0: the chamber fills or empties, with or without a vessel held in it.
+- A steady speed: the vessel passes straight through. All water levels must be equal.
+- `speeds`, such as `[[0, 1.2], [30, 1.2], [70, 0], [300, 0], [330, 1]]`: the vessel slows, stops in
+  the chamber and leaves again. Levels may differ. The vessel starts astern, where the level is 0.
+
+Add `"rise": true` to let the vessel rise, sink and trim with the water.
 
 **Lock limits**
 
 - Gates must be at least two cells thick, so they are usually drawn thicker than the real ones.
   Flow through an opening narrower than about five cells is too low.
-- The vessel keeps one speed and does not rise with the filling chamber or drift. It cannot
-  stop in the lock. Vessel levels and mooring forces in a filling chamber are therefore not yet reliable.
-- The pool ends hold a fixed level and reflect waves, so fast gate openings slosh more than in a long
-  canal. Use realistic opening times and a longer `domain` when the peak level matters.
+- The rising vessel is worked out from smoothed lift, so it lags by about seven seconds. That suits
+  filling and squat, not motion in waves, and mooring line forces are not given.
+- The vessel stays on its line. It does not drift or turn.
+- The model ends act like an endless canal: waves leave, and drawing water lowers the pool a little.
+  A real pool that is short or has side basins will behave differently.
 - No culverts: filling is through the gates, as at many Louisiana sector-gate locks.
-- `lock.dat` gives −(bed depth) for a gate outside the mesh, and its chamber average is
-  skewed while a vessel is inside.
+- `lock.dat` gives −(bed depth) for a gate outside the mesh. Water beside the vessel is left out of
+  its chamber average.
 
 ## Sediment, erosion and shoaling
 
@@ -113,13 +121,35 @@ settles first and the sediment stage follows.
 
 **Sediment limits**
 
-- The bed shape is held fixed during a run. Changes per passage are hundredths of a millimetre here,
-  so that is fair for one passage, but not for years of change.
-- Yearly figures multiply one passage. They ignore changing shape, tides and other traffic.
-- One sediment size, carried in suspension. Sand rolling along the bed is not included.
-- Banks lose surface material only. They do not undercut or collapse, which matters in marsh.
+- One sediment size. Rolling grains (`"rolling": true`, Wong and Parker 2006) are for sand and gravel.
+- Without `years`, the shape is held fixed and yearly figures simply multiply one passage.
 - Salt, mud thickening the water, and consolidation are not included.
 - The chamber floor must sit at the channel bed.
+
+## Reshaping the channel over years
+
+Set `years` in `sediment` to let the section change. The flow is worked out, one passage's exchange is
+measured, that change is repeated for the passages in the step, the banks are checked, and the flow is
+worked out again on the new shape.
+
+| Setting | Meaning |
+| --- | --- |
+| `years`, `steps` | Time to cover and the least number of times the flow is worked out again. Steps shorten while the section moves more than 5% of the depth, up to three times as many |
+| `bank_strength`, `bank_weight` | Undrained strength, Pa, and wet density of the bank, kg/m³ |
+| `bank_top`, `overhang` | Bank height above still water, and the undercut that stands before falling, m |
+| `debris` | Share of fallen soil that stays at the toe |
+
+A bank falls when it is undercut too far, or when it is taller than Culmann's critical height. The
+water-level drop from each passage counts against it, because the wet soil briefly loses its support.
+
+- **Not included:** tides, wind waves, storms, plant roots, layered soil, slow drainage, other traffic, and
+  widening above water by waves. Marsh banks often fail in ways this simple check misses.
+- Both banks change alike, and the change is the same all along the canal. It does not work with a lock.
+- Erosion stops at `bed_layer` below the starting bed.
+
+**Surveyed shapes.** The app takes points from the centreline to above water. In a case file, use
+`vessel_case.survey(points)`, which returns the `bed_shape` and `bank_shape` settings. Fine detail near
+the waterline is smoothed.
 
 ## Checks so far
 

@@ -133,9 +133,16 @@ if (sedimentProperties.found("bedProperties"))
 }
 // Optional ledger fixed to the ground, for cases where the bed moves through
 // the mesh (vessel-fixed frame).
+// Grains rolling along the first bed patch (Wong and Parker 2006), kept in
+// the ledger. Bank patches lose and gain suspended sediment only.
+const bool bedLoad = sedimentProperties.lookupOrDefault<bool>("bedLoad", false);
+const scalar bedLoadSlope = sedimentProperties.lookupOrDefault<scalar>("bedLoadSlope", 1.5);
+vectorField rolling;
 autoPtr<bedLedger> ledger;
 if (sedimentProperties.found("bedVelocity"))
     ledger.reset(new bedLedger(sedimentProperties, mesh, bedIDs, Mbed));
+if (bedLoad && !ledger.valid())
+    FatalErrorInFunction << "bedLoad needs the ground ledger: set bedVelocity and ledgerSpacing" << exit(FatalError);
 
 // C is concentration per water volume; alphaSed carries an explicit 1e-8
 // capacity in air to keep the scalar matrix nonsingular. Include it in budgets.

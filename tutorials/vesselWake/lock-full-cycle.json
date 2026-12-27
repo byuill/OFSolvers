@@ -1,0 +1,96 @@
+{
+ "speed": 1.2,
+ "speeds": [
+  [
+   0,
+   1.2
+  ],
+  [
+   30,
+   1.2
+  ],
+  [
+   70,
+   0
+  ],
+  [
+   155,
+   0
+  ],
+  [
+   180,
+   1.2
+  ]
+ ],
+ "rise": true,
+ "width": 30,
+ "depth": 4,
+ "cell": 1.25,
+ "cell_y": 0.8,
+ "cell_z": 0.15,
+ "domain": [
+  -125,
+  120
+ ],
+ "hull": {
+  "kind": "workboat",
+  "length": 20,
+  "beam": 6,
+  "draft": 1.6,
+  "freeboard": 1.5
+ },
+ "lock": {
+  "length": 60,
+  "width": 12,
+  "floor": -4,
+  "top": 1.6,
+  "centre": 60,
+  "levels": [
+   0,
+   0,
+   0.6
+  ],
+  "duration": 225,
+  "frames": 2,
+  "gates": [
+   {
+    "x": -30,
+    "kind": "sector",
+    "thickness": 2.5,
+    "opening": [
+     [
+      0,
+      1
+     ],
+     [
+      62,
+      1
+     ],
+     [
+      85,
+      0
+     ]
+    ]
+   },
+   {
+    "x": 30,
+    "kind": "sector",
+    "thickness": 2.5,
+    "opening": [
+     [
+      0,
+      0
+     ],
+     [
+      88,
+      0
+     ],
+     [
+      150,
+      1
+     ]
+    ]
+   }
+  ]
+ }
+}

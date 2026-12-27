@@ -61,7 +61,7 @@ class Movie:
     def __init__(self, folder, exaggeration, size, reach=20.):
         folder = Path(folder); self.case = c = vc.load(folder / 'case.json'); self.lock = k = c.lock
         here = folder / 'passage'
-        self.history = vc.lock_history(here); self.scale = exaggeration or (10. if k.level else 1.)
+        self.history = vc.lock_history(here); self.rise = vc.rise_history(here) if c.rise else None; self.scale = exaggeration or (10. if k.level else 1.)
         times = sorted((float(p.name) for p in here.iterdir() if p.name.replace('.', '', 1).isdigit()))
         times = [t for t in times if t >= c.startup and (t > 0 or not c.startup)]
         self.half = k.length / 2 + k.wall + reach
@@ -78,7 +78,7 @@ class Movie:
         self.size = size; self.view()
 
     def centre(self, t):
-        return self.lock.centre - self.case.speed * t
+        return self.lock.centre - self.case.distance(t)
 
     def water(self, here, t):
         """Water level on the lock's own grid at one saved time."""
@@ -131,7 +131,9 @@ class Movie:
                 self.p.add_mesh(prism(plan, max(z0, -3), z1), color=ORANGE, ambient=.4, name=f'gate{n}{m}', reset_camera=False)
         if self.case.hull.kind != 'none':
             at = -self.centre(t); inside = bool(abs(at) < self.half - self.case.hull.length / 2 + 6)
-            self.hull.points = self.shape + [at, 0, 0]; self.house.points = self.rest + [at, 0, 0]
+            up, trim = (float(np.interp(t, self.rise[0], q)) for q in self.rise[1:3]) if self.rise is not None else (0., 0.)
+            for body, rest in ((self.hull, self.shape), (self.house, self.rest)):
+                body.points = vc.place(rest, -up, trim, self.case.offset) + [at, 0, 0]
             self.body.SetVisibility(inside); self.cabin.SetVisibility(inside)
         self.p.render()
         return self.p.screenshot(return_img=True)
@@ -141,7 +143,7 @@ class Movie:
         fig = self.fig = plt.figure(figsize=inches, dpi=dpi, facecolor=PAPER)
         fig.text(.04, .965, 'Workboat passing through a lock' if c.hull.kind == 'workboat' else 'Lock operation', size=23, weight='bold', color=INK, va='top')
         kinds = ' and '.join(dict.fromkeys(g.kind for g in k.gates))
-        fig.text(.04, .905, f'Chamber {k.length:.0f} m by {k.width:.1f} m, {kinds} gates in orange' + (f'; {c.hull.length:.0f} m boat at {c.speed:.1f} m/s' if c.speed else ''), size=14.5, color=MUTED, va='top')
+        fig.text(.04, .905, f'Chamber {k.length:.0f} m by {k.width:.1f} m, {kinds} gates in orange' + ((f'; {c.hull.length:.0f} m boat' + (', stopping inside' if c.speeds and c.speeds[-1][1] == 0 or any(v == 0 for _, v in c.speeds) else f' at {c.speed:.1f} m/s')) if c.speed else ''), size=14.5, color=MUTED, va='top')
         self.image = fig.add_axes([0, .335, 1, .53]); self.image.axis('off')
         m = matplotlib.cm.ScalarMappable(matplotlib.colors.Normalize(*self.range), WATER)
         cb = fig.colorbar(m, cax=fig.add_axes([.7, .345, .25, .014]), orientation='horizontal'); cb.outline.set_visible(False)

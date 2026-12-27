@@ -1,0 +1,28 @@
+{
+ "speed": 2.2,
+ "width": 45,
+ "depth": 4,
+ "side_slope": 1.5,
+ "cell": 2.0,
+ "cell_y": 1.0,
+ "cell_z": 0.15,
+ "attitudes": 5,
+ "settle": 80,
+ "hull": {
+  "kind": "barge",
+  "length": 59.4,
+  "beam": 10.7,
+  "draft": 2.7,
+  "freeboard": 1.5
+ },
+ "sediment": {
+  "passages": 3000,
+  "years": 10,
+  "steps": 3,
+  "bed_layer": 2.0,
+  "bank_stress": 0.3,
+  "bank_rate": 0.0001,
+  "bank_strength": 6000,
+  "duration": 60
+ }
+}

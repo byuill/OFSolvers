@@ -28,6 +28,7 @@ Description
 #define vesselWaveDamping_H
 
 #include "cellSetOption.H"
+#include "speedTable.H"
 
 namespace Foam
 {
@@ -42,6 +43,8 @@ class vesselWaveDamping
     scalar end_;
     scalar rate_;
     vector velocity_;
+    speedTable speed_;      // overrides velocity when `speeds` is given
+    scalar clockStart_;
 
 public:
 

@@ -22,7 +22,8 @@ Description
         type            vesselLock;
         selectionMode   all;
         centre          120;        // x of the chamber centre at clockStart
-        velocity        -1;         // of the lock along x
+        velocity        -1;         // of the lock along x, or
+        speeds          ((0 1) (60 1) (120 0));     // vessel speed over time
         clockStart      0;          // solver time at which the timetable starts
         length          180;        // gate to gate
         width           25.6;
@@ -30,6 +31,7 @@ Description
         floor           -4;         // sill and chamber floor level
         top             3;
         smear           0.4;        // the skin outside the structure blends over twice this
+        hullBox         ((-10 -3) (10 3));      // vessel, left out of level readings
         gates
         {
             upper { type sector; x 90; thickness 1; facing 1;
@@ -49,6 +51,8 @@ Description
 #include "volFields.H"
 #include "OFstream.H"
 #include "Tuple2.H"
+#include "speedTable.H"
+#include "vector2D.H"
 
 namespace Foam
 {
@@ -77,6 +81,8 @@ private:
 
     scalar centre_, velocity_, clockStart_, length_, width_, approach_;
     scalar floor_, top_, smear_, bed_;
+    vector2D hullLow_, hullHigh_;   // plan box left out of level readings
+    speedTable speed_;      // of the vessel, so the lock moves the other way
     List<gate> gates_;
     label interval_;
     label lastIndex_;
@@ -84,6 +90,8 @@ private:
     volScalarField solid_;
 
     scalar clock() const;
+    scalar place() const { return centre_ - speed_.distance(clock()); }
+    scalar velocity() const { return -speed_.speed(clock()); }
     void setGates();
 
     //- Signed distance to the structure (negative inside) and its velocity,

@@ -1,4 +1,5 @@
 EXE_INC = \
+    -I../../libraries/vesselSources \
     -I$(FOAM_SOLVERS)/multiphase/interFoam \
     -I$(FOAM_SOLVERS)/multiphase/VoF \
     -I$(LIB_SRC)/finiteVolume/lnInclude \

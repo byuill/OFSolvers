@@ -47,6 +47,10 @@ forAll(bedIDs, i)
     vectorField traction(n & stress.boundaryField()[patchi]);
     scalarField tau(rhoW*mag(traction - n*(n & traction)));
     scalarField theta(tau/((rhoS-rhoW)*mag(g.value())*d50));
+    if (bedLoad && i == 0)
+        rolling = (traction - n*(n & traction))/max(mag(traction - n*(n & traction)), SMALL)
+           *3.97*rhoS*pow(max(theta - patchTheta[i], scalar(0)), 1.5)
+           *Foam::sqrt((rhoS/rhoW - 1)*mag(g.value())*pow3(d50));
     scalarField wet(min(max(alpha1.boundaryField()[patchi],scalar(0)),scalar(1)));
     scalarField E(wet*patchRate[i]*pow(max(theta/patchTheta[i]-scalar(1), scalar(0)), patchExponent[i]));
     // E: kg/(m2 s). Even a huge requested erosion rate cannot overdraw
@@ -94,6 +98,7 @@ scalar newBed = 0;
 if (ledger.valid())
 {
     ledger->add(sedimentFlux, dt);
+    if (bedLoad) ledger->roll(0, rolling, dt, bedLoadSlope);
     ledger->available(Mbed);
     newBed = ledger->total();
 }

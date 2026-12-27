@@ -15,6 +15,7 @@
 #include "fvCFD.H"
 #include "OFstream.H"
 #include "DynamicList.H"
+#include "speedTable.H"
 
 namespace Foam
 {
@@ -23,7 +24,8 @@ class bedLedger
 {
     const fvMesh& mesh_;
     const labelList& patches_;
-    scalar velocity_, dx_, x0_, start_, length_;
+    scalar dx_, x0_, start_, length_;
+    speedTable speed_;                  // vessel speed; the ground moves the other way
     label nx_, interval_, steps_;
     fileName folder_;
 
@@ -37,7 +39,7 @@ class bedLedger
     void locate(const scalar x, label& i, scalar& w) const
     {
         const scalar ground =
-            x - velocity_*(mesh_.time().value() - start_);
+            x + speed_.distance(mesh_.time().value() - start_);
         const scalar s = (ground - x0_)/dx_ - 0.5;
         i = min(max(label(floor(s)), label(0)), nx_ - 2);
         w = min(max(s - i, scalar(0)), scalar(1));
@@ -55,6 +57,7 @@ public:
     :
         mesh_(mesh),
         patches_(patches),
+        speed_(dict, -vector(dict.lookup("bedVelocity")).x()),
         steps_(0),
         rows_(patches.size()),
         rowOf_(patches.size()),
@@ -65,7 +68,6 @@ public:
         const vector v(dict.lookup("bedVelocity"));
         if (mag(v.y()) + mag(v.z()) > SMALL)
             FatalErrorInFunction << "bedVelocity must lie along x" << exit(FatalError);
-        velocity_ = v.x();
         start_ = mesh.time().value();
         interval_ = dict.lookupOrDefault<label>("ledgerInterval", 20);
         const scalarField x(mesh.points().component(vector::X));
@@ -74,7 +76,7 @@ public:
         length_ = x1 - x0_;
         dx_ = readScalar(dict.lookup("ledgerSpacing"));
         const scalar travel =
-            -velocity_*(mesh.time().endTime().value() - start_);
+            speed_.distance(mesh.time().endTime().value() - start_);
         const scalar low = x0_ + min(travel, scalar(0));
         const scalar high = x1 + max(travel, scalar(0));
         if (!(dx_ > 0) || (high - low)/dx_ > 1e6)
@@ -233,6 +235,65 @@ public:
                 os << x0_ + (i + 0.5)*dx_;
                 forAll(rows_[p], row) os << ' ' << net_[p][nx_*row + i];
                 os << nl;
+            }
+        }
+    }
+
+    //- Grains rolling along the bed: `q` is the load at each mesh face,
+    //  kg/m/s. Moves mass between neighbouring ground cells, taking from the
+    //  upstream one and never more than it holds. Sideways it also runs
+    //  downhill, by `slope` times the load times the bed slope.
+    void roll(const label p, const vectorField& q, const scalar dt, const scalar slope)
+    {
+        const List<vector>& rows = rows_[p];
+        const vectorField& Cf = mesh_.boundary()[patches_[p]].Cf();
+        const scalarField& A = mesh_.boundary()[patches_[p]].magSf();
+        const label n = net_[p].size();
+        vectorField sum(n, Zero);
+        scalarField weight(n, Zero);
+        forAll(q, f)
+        {
+            label i; scalar w;
+            locate(Cf[f].x(), i, w);
+            const label at = nx_*rowOf_[p][f] + i;
+            sum[at] += (1 - w)*A[f]*q[f]; weight[at] += (1 - w)*A[f];
+            sum[at+1] += w*A[f]*q[f]; weight[at+1] += w*A[f];
+        }
+        reduce(sum, sumOp<vectorField>());
+        reduce(weight, sumOp<scalarField>());
+        const scalar least = 0.2*gMax(weight);
+        forAll(sum, k) sum[k] = weight[k] > least ? sum[k]/weight[k] : vector::zero;
+
+        scalarField& net = net_[p];
+        const scalarField before(net);
+        auto shift = [&](const label a, const label b, const scalar areaA, const scalar areaB, scalar mass)
+        {
+            // From a to b when positive. A quarter each way keeps every cell in stock.
+            const label donor = mass > 0 ? a : b;
+            const scalar held = max(first_[p] + before[donor], scalar(0))*(mass > 0 ? areaA : areaB);
+            mass = sign(mass)*min(mag(mass), 0.25*held);
+            net[a] -= mass/areaA; net[b] += mass/areaB;
+        };
+        forAll(rows, r)
+        {
+            const scalar area = rows[r].z()*dx_;
+            for (label i = 0; i < nx_; ++i)
+            {
+                const label k = nx_*r + i;
+                if (weight[k] <= least) continue;
+                if (i + 1 < nx_ && weight[k+1] > least)
+                {
+                    const scalar mean = 0.5*(sum[k].x() + sum[k+1].x());
+                    shift(k, k + 1, area, area, (mean > 0 ? sum[k].x() : sum[k+1].x())*rows[r].z()*dt);
+                }
+                if (r + 1 < rows.size() && weight[k+nx_] > least)
+                {
+                    const label b = k + nx_;
+                    const scalar mean = 0.5*(sum[k].y() + sum[b].y());
+                    const scalar tilt = (rows[r+1].y() - rows[r].y())/max(rows[r+1].x() - rows[r].x(), SMALL);
+                    const scalar load = 0.5*(mag(sum[k]) + mag(sum[b]));
+                    shift(k, b, area, rows[r+1].z()*dx_, ((mean > 0 ? sum[k].y() : sum[b].y()) - slope*load*tilt)*dx_*dt);
+                }
             }
         }
     }

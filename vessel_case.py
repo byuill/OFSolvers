@@ -12,7 +12,7 @@ attitude at a time, rather than by letting the hull bounce freely.
 Axes: x forward from midships, y to port from the centreline, z up from the still water level.
 """
 import argparse, json, math, os, re, shutil, subprocess
-from dataclasses import asdict, dataclass, field as default
+from dataclasses import asdict, dataclass, field as default, replace
 from pathlib import Path
 
 import numpy as np
@@ -128,12 +128,22 @@ class Sediment:
     grain_density: float = 2650.
     duration: float = 0.             # s; 0 = long enough for ground to pass the whole model, or the lock's duration
     passages: float = 1.             # per year, for the yearly figures
+    rolling: bool = False            # grains also roll along the bed (sand and gravel)
+    years: float = 0.                # reshape the channel over this long; 0 = keep its shape
+    steps: int = 4                   # flow is worked out afresh at least this many times; more when the bed moves fast
+    bank_strength: float = 5000.     # undrained shear strength of the banks, Pa
+    bank_weight: float = 1500.       # density of the wet bank soil, kg/m3
+    bank_top: float = .5             # bank height above still water, m
+    overhang: float = .3             # undercut that stands before the bank above falls, m
+    debris: float = .5               # share of fallen soil that stays at the toe
 
     def __post_init__(self):
-        numbers = [getattr(self, n) for n in self.__dataclass_fields__]
+        numbers = [float(getattr(self, n)) for n in self.__dataclass_fields__]
         require(all(math.isfinite(q) and q >= 0 for q in numbers), 'Sediment settings cannot be negative')
         require(min(self.grain, self.bed_stress, self.bank_stress, self.exponent, self.bed_layer, self.dry_density) > 0
                 and self.grain_density > RHO, 'Check grain size, critical stresses, exponent, bed layer and densities')
+        require(self.passages > 0 or not self.years, 'Reshaping needs passages per year')
+        require(self.steps >= 1 and self.bank_strength > 0 and self.bank_weight > RHO and self.debris <= 1, 'Check reshaping steps, bank strength, bank density and debris share')
 
     def shields(self, stress):
         return stress / ((self.grain_density - RHO) * G * self.grain)
@@ -142,6 +152,8 @@ class Sediment:
 @dataclass(frozen=True)
 class Case:
     speed: float = 1.8               # through the water, m/s
+    speeds: tuple = ()               # with a lock: (seconds, m/s) points; the vessel may slow, stop and set off again
+    rise: bool = False               # with a lock: let the vessel rise, sink and trim as the water changes
     current: float = 0.              # river or tide over the ground, m/s; positive when it follows the vessel
     width: float = 45.               # at the water surface
     depth: float = 4.
@@ -166,12 +178,19 @@ class Case:
     processors: int = 2
     lock: object = None              # a Lock inside the domain
     sediment: object = None          # a Sediment, solved once the flow has settled
+    bed_shape: tuple = ()            # (y, rise of the bed) from the plain section, both sides alike, m
+    bank_shape: tuple = ()           # (z, retreat of the bank) from the plain section, m
     domain: tuple = ()               # (aft x, forward x) of the mesh, even cells throughout; needed with a lock
 
     def __post_init__(self):
         if self.lock:
             require(len(self.domain) == 2 and self.domain[0] < self.domain[1], 'A lock needs a domain: (aft x, forward x)')
-            require(self.speed == 0 or self.lock.level, 'A moving vessel needs equal water levels at 0: equalise the chamber in a separate run')
+            require(self.speed == 0 or self.lock.level or self.speeds, 'A vessel at steady speed needs equal water levels at 0. Give it a speed timetable to stop in the chamber')
+            require(self.hull.kind == 'none' or self.lock.level or self.lock.levels[0] == 0, 'The vessel starts astern of the lock, so that water level must be 0')
+            require(not self.rise or self.hull.kind != 'none', 'There is no vessel to rise')
+            times = [t for t, _ in self.speeds]
+            require(times == sorted(set(times)) and all(v >= 0 for _, v in self.speeds), 'Speed timetable times must rise and speeds cannot be negative')
+            require(not self.speeds or self.speeds[0][1] == self.speed, 'The speed timetable must start at the vessel speed')
             require(self.lock.width < 2 * self.toe and self.lock.floor >= -self.depth, 'The lock must fit in the channel')
             require(all(g.thickness >= 2 * self.cell - 1e-9 for g in self.lock.gates), 'Gates need at least two cells through their thickness')
             require(self.hull.kind == 'none' or self.hull.beam + 2 * self.cell_y < self.lock.width, 'The vessel does not fit in the lock')
@@ -179,7 +198,15 @@ class Case:
             if self.speed == 0:
                 a = self.lock.length / 2 + self.lock.wall
                 require(self.domain[0] < self.lock.centre - a and self.lock.centre + a < self.domain[1], 'The domain must extend beyond the lock')
+        require(not (self.sediment and self.sediment.years) or not (self.lock or self.current < 0 and self.ground_speed <= 0), 'Reshaping works without a lock')
+        for shape in (self.bed_shape, self.bank_shape):
+            require([q for q, _ in shape] == sorted({q for q, _ in shape}), 'Shape points must be in rising order')
+        if self.bed_shape and self.hull.kind != 'none':
+            under = [r for y, r in self.bed_shape if y < self.hull.beam / 2 + abs(self.offset)]
+            require(self.depth - max(under, default=0.) > self.hull.draft + 2 * self.cell_z, 'The bed has risen too close to the keel')
         require(not self.sediment or not (self.lock and self.lock.floor > -self.depth + 1e-6), 'With sediment, set the chamber floor at the channel bed')
+        require(self.lock or not (self.speeds or self.rise), 'A speed timetable and rising vessel need a lock')
+        require(not (self.rise and self.sediment), 'Sediment cannot be combined with a rising vessel')
         require(self.speed > 0 or (self.speed == 0 and self.lock), 'Only a lock case can have a vessel at rest')
         require(not self.current or not self.lock, 'A current cannot be combined with a lock; set different water levels instead')
         require(self.speed == 0 or self.ground_speed > 0, 'The vessel must make headway over the ground')
@@ -193,11 +220,36 @@ class Case:
 
     @property
     def area(self):
-        return self.depth * (self.width - self.side_slope * self.depth)
+        area = self.depth * (self.width - self.side_slope * self.depth)
+        if self.bed_shape:
+            y = np.linspace(0, self.toe, 400); area -= 2 * float(np.interp(y, *zip(*self.bed_shape)).mean()) * self.toe
+        if self.bank_shape:
+            z = np.linspace(-self.depth, 0, 400); area += 2 * float(np.interp(z, *zip(*self.bank_shape)).mean()) * self.depth
+        return area
 
     @property
     def toe(self):
         return self.width / 2 - self.side_slope * self.depth
+
+    @property
+    def pools(self):
+        """Ends held at a water level instead of a steady stream."""
+        return bool(self.lock) and (self.speed == 0 or bool(self.speeds) or not self.lock.level)
+
+    @property
+    def top_speed(self):
+        return max([self.speed] + [v for _, v in self.speeds])
+
+    def speed_at(self, t):
+        return float(np.interp(t, *zip(*self.speeds))) if self.speeds else self.speed
+
+    def distance(self, t):
+        """Travelled by the vessel since the clock started."""
+        if not self.speeds:
+            return self.speed * t
+        times = sorted({0., float(t), *(q for q, _ in self.speeds if 0 < q < t)})
+        v = [self.speed_at(q) for q in times]
+        return float(sum((a + b) / 2 * (q - p) for a, b, p, q in zip(v, v[1:], times, times[1:])))
 
     @property
     def ground_speed(self):
@@ -242,6 +294,9 @@ def from_dict(data):
         data['lock'] = Lock(**{**k, 'levels': tuple(k.get('levels', (0., 0., 0.)))})
     if data.get('sediment') is not None:
         data['sediment'] = Sediment(**data['sediment'])
+    for name in ('bed_shape', 'bank_shape'):
+        data[name] = tuple(map(tuple, data.get(name, ())))
+    data['speeds'] = tuple(map(tuple, data.get('speeds', ())))
     data['domain'] = tuple(data.get('domain', ()))
     if data.get('propeller') is not None:
         data['propeller'] = Propeller(**{**data['propeller'], 'offsets': tuple(data['propeller'].get('offsets', (0.,)))})
@@ -389,10 +444,11 @@ def layout(case):
     mid = h.draft - band
     n_mid = max(2, round(mid / (2 * case.cell_z)))
     nb = round(band / case.cell_z)
-    top = max(h.freeboard + 1., case.lock.top + .5 if case.lock else 0)
+    lifted = max(0., *case.lock.levels) + .5 if case.rise else 0.   # room above the deck for a risen vessel
+    top = max(h.freeboard + 1. + lifted, case.lock.top + .5 if case.lock else 0)
     n_top, r_top = spaced(top - band, case.cell_z, 1.25, 8 * case.cell_z)
     z = graded([(gap, under, 1), (mid, n_mid, 1), (2 * band, 2 * nb, 1), (top - band, n_top, r_top)])
-    return dict(x=(x0, x1, *x), y=y, z=(-case.depth, top, *z), surface_cell=band / nb)
+    return dict(x=(x0, x1, *x), y=y, z=(-case.depth, top, *z), surface_cell=band / nb, fine=fine, band=band)
 
 
 def block_mesh(case):
@@ -514,23 +570,29 @@ def options(case, sinkage):
     L, V = case.hull.length, case.speed
     # Long waves cross at the shallow-water speed; three e-foldings each way leave little to reflect.
     aft, fore = .7 * case.astern * L, .6 * case.ahead * L
-    celerity = case.celerity
-    text = ''
+    celerity, text = case.celerity, ''
+    speeds = f"speeds ({' '.join(f'({t:g} {v:g})' for t, v in case.speeds)});" if case.speeds else ''
+    # Level-held ends get just the resistance of an endless canal, so waves leave and slow flow passes.
     if case.domain:
         aft = fore = .12 * (x1 - x0)
-    for name, start, end, size, speed in () if V == 0 else (('Astern', x0 + aft, x0, aft, celerity + V), ('Ahead', x1 - fore, x1, fore, celerity)):
+    for name, start, end, size, speed in (('Astern', x0 + aft, x0, aft, celerity + V), ('Ahead', x1 - fore, x1, fore, celerity)):
         text += f'''
-waveDamping{name} {{ type vesselWaveDamping; active yes; selectionMode all; start {start:.6g}; end {end:.6g}; rate {9 * speed / size:.6g}; velocity ({-V} 0 0); }}'''
+waveDamping{name} {{ type vesselWaveDamping; active yes; selectionMode all; start {start:.6g}; end {end:.6g}; rate {(3 * celerity if case.pools else 9 * speed) / size:.6g}; velocity ({-V} 0 0); {speeds} }}'''
     text += f'''
 airLimit {{ type vesselAirLimit; active yes; selectionMode all; maxSpeed {case.air_speed * max(V, 2):.6g}; }}
 monitor {{ type vesselMonitor; active yes; selectionMode all; hullPatches ({'hull' if case.hull.kind != 'none' else ''}); wallPatches (bed "bank.*"); centre (0 {case.offset} 0); interval 5; }}'''
+    if speeds:
+        text += f'''
+frame {{ type vesselFrame; active yes; selectionMode all; {speeds} }}'''
     if case.lock:
         k = case.lock
+        box = '' if case.hull.kind == 'none' else f'hullBox (({-L / 2 - 2 * case.cell:.6g} -1e4) ({L / 2 + 2 * case.cell:.6g} 1e4));'
         gates = '\n'.join(f'''        gate{i} {{ type {g.kind}; x {g.x:.6g}; thickness {g.thickness}; facing {g.facing}; opening ({' '.join(f'({t:g} {o:g})' for t, o in g.opening)}); }}'''
                           for i, g in enumerate(k.gates))
         text += f'''
-lock {{ type vesselLock; active yes; selectionMode all; centre {k.centre:.6g}; velocity {-V:g}; clockStart {case.startup}; length {k.length}; width {k.width};
+lock {{ type vesselLock; active yes; selectionMode all; centre {k.centre:.6g}; velocity {-V:g}; {speeds} clockStart {case.startup}; length {k.length}; width {k.width};
     approach {k.wall:.6g}; floor {k.floor}; top {k.top}; smear {.25 * min(case.cell, case.cell_y):.6g};
+    {box}
     gates
     {{
 {gates}
@@ -584,7 +646,12 @@ def case_files(case, sinkage=0., trim=0.):
         'nut': field('nut', '[0 2 -1 0 0 0 0]', f'{k / w:.6g}', {**centre, '"(inlet|outlet|top)"': 'type calculated; value uniform 0;',
             ground: rough, 'hull': 'type nutkRoughWallFunction; Ks uniform 0.0003; Cs uniform 0.5; value uniform 0;'}),
     }
-    if V == 0:                                                      # pools at each end hold their level
+    if case.speeds:
+        table = ' '.join(f'({t:g} ({-v:g} 0 0))' for t, v in case.speeds)
+        fields['U'] = fields['U'].replace(f'type translatingWallVelocity; U ({-V} 0 0);', f'type uniformFixedValue; uniformValue table ({table});')
+    if case.rise:
+        fields['U'] = fields['U'].replace('hull { type noSlip; }', 'hull { type movingWallVelocity; value uniform (0 0 0); }')
+    if case.pools:                                                  # pools at each end hold their level
         pool = 'type pressureInletOutletVelocity; value uniform (0 0 0);'
         fields['U'] = re.sub(r'(inlet|outlet) \{[^}]*\}', lambda m: f'{m[1]} {{ {pool} }}', fields['U'])
         fields['p_rgh'] = re.sub(r'(inlet|outlet) \{[^}]*\}', lambda m: f'{m[1]} {{ type fixedValue; value uniform 0; }}', fields['p_rgh'])
@@ -592,6 +659,17 @@ def case_files(case, sinkage=0., trim=0.):
         for q, v in (('k', k), ('omega', w)):
             fields[q] = re.sub(r'(inlet) \{[^}]*\}', f'inlet {{ type inletOutlet; inletValue uniform {v:.6g}; value uniform {v:.6g}; }}', fields[q])
     extra = {}
+    if case.rise:
+        fields['pointDisplacement'] = field('pointDisplacement', '[0 1 0 0 0 0 0]', '(0 0 0)', {**centre,
+            '"(inlet|outlet|top)"': 'type fixedValue; value uniform (0 0 0);', ground: 'type fixedValue; value uniform (0 0 0);',
+            'hull': 'type calculated;'}, 'pointVectorField')
+        side = case.toe - abs(case.offset) - h.beam / 2
+        extra['constant/dynamicMeshDict'] = foam('dynamicMeshDict', f'''dynamicFvMesh dynamicMotionSolverFvMesh; motionSolverLibs ("libvesselSources.so");
+solver vesselRise; vesselRiseCoeffs
+{{
+    hull hull; min ({-h.length / 2} {case.offset - h.beam / 2} {-h.draft}); max ({h.length / 2} {case.offset + h.beam / 2} {h.freeboard});
+    reach ({max(.6 * h.length, 2 * h.beam)} {side:.6g} 0); bottom {-case.depth + max([r for _, r in case.bed_shape], default=0.) :.6g};
+}}''')
     if case.sediment:
         q = case.sediment
         ends = {'inlet': q.ahead, 'outlet': q.astern}
@@ -611,7 +689,8 @@ bedProperties
 {{
 {soils}
 }}
-bedVelocity ({-case.ground_speed} 0 0); ledgerSpacing {case.cell};''')
+bedLoad {'true' if q.rolling else 'false'};
+bedVelocity ({-case.ground_speed} 0 0); {'speeds (' + ' '.join(f'({t:g} {v:g})' for t, v in case.speeds) + ');' if case.speeds else ''}; ledgerSpacing {case.cell};''')
     surfaces = surfaces_for(case, sinkage, trim)
     n = case.iterations
     block, cells = block_mesh(case)
@@ -657,12 +736,13 @@ wallDist { method meshWave; }'''),
     "pcorr.*" {{ solver PCG; preconditioner DIC; tolerance 1e-5; relTol 0.01; }}
     p_rgh {{ solver GAMG; smoother DIC; tolerance 1e-6; relTol 0.01; maxIter 60; }}
     p_rghFinal {{ $p_rgh; relTol 0.005; }}
+    "cellDisplacement.*" {{ solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.01; }}
     "C.*" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-12; relTol 0; }}
     "(U|k|omega).*" {{ solver smoothSolver; smoother symGaussSeidel; nSweeps 1; tolerance 1e-8; relTol 0.1; minIter 1; }}
 }}
 PIMPLE
 {{
-    momentumPredictor no; nOuterCorrectors 1; nCorrectors 2; nNonOrthogonalCorrectors {1 if case.side_slope else 0};
+    momentumPredictor no; correctPhi {'yes' if case.rise else 'no'}; moveMeshOuterCorrectors no; nOuterCorrectors 1; nCorrectors 2; nNonOrthogonalCorrectors {1 if case.side_slope else 0};
     maxCo 5; maxAlphaCo 2; rDeltaTSmoothingCoeff 0.05; rDeltaTDampingCoeff 0.5;
     nAlphaSpreadIter 0; nAlphaSweepIter 0; maxDeltaT 1;
 }}
@@ -675,19 +755,27 @@ cache {{ grad(U); }}'''),
 def estimate(case):
     """Mesh cells and a rough run time, s, on two ordinary processor cores."""
     cells = block_mesh(case)[1] * (1 if case.hull.kind == 'none' else .9)
-    step = case.step * case.cell / max(case.speed, .5)
+    step = case.step * case.cell / max(case.top_speed, .5)
     seconds = case.duration
     if not case.lock:
         seconds += (min(case.attitudes, 3) - 1) * case.duration / 2 + (case.sediment_duration if case.sediment else 0)
+        if case.sediment and case.sediment.years:
+            seconds += (case.sediment.steps - 1) * (case.duration / 2 + case.sediment_duration)
+    if case.rise:
+        cells *= 2                                                  # moving the mesh about doubles the work
     return int(cells), 3e-6 * cells * (seconds / step + case.startup)
 
 
 def warnings(case):
     out, h = [], case.hull
+    if case.sediment and case.sediment.years:
+        fallen = collapse(case, case.bank_shape)[1]
+        if fallen > .01:
+            out.append(f'With this soil strength the banks are already too steep to stand: {fallen:.1f} m² would fall on the first step.')
     if case.lock:
         k = case.lock
         if case.speed:
-            end = k.centre - case.speed * k.duration - k.length / 2 - k.wall
+            end = k.centre - case.distance(k.duration) - k.length / 2 - k.wall
             if case.domain[0] > end:
                 out.append(f'The lock leaves the aft end of the domain; water there is unreliable. Start the domain at {end - 10:.0f} m or stop sooner.')
             limit = bank_erosion.limit_speed(h.beam * h.draft / (k.width * -k.floor), -k.floor)
@@ -743,6 +831,52 @@ def latest(folder):
     return max((p for p in folder.iterdir() if re.fullmatch(r'\d+(\.\d+)?', p.name)), key=lambda p: float(p.name))
 
 
+def reshape(case, p):
+    """Move points of the plain channel (n, 3) onto its present shape. The water surface band stays level."""
+    if not (case.bed_shape or case.bank_shape):
+        return p
+    x, y, z = p.T; side = np.where(y < 0, -1., 1.); y = abs(y)
+    fine = layout(case)['fine']; bank = case.width / 2 + case.side_slope * z
+    share = np.clip((y - fine) / (bank - fine), 0, 1)              # 0 beside the hull, 1 on the bank
+    foot = np.where(y <= fine, y, fine + share * (case.toe - fine))
+    quiet = -layout(case)['band']
+    lift = np.interp(foot, *zip(*case.bed_shape)) if case.bed_shape else 0 * y
+    back = np.interp(z, *zip(*case.bank_shape)) if case.bank_shape else 0 * y
+    return np.column_stack([x, side * (y + share * back), z + lift * np.clip((quiet - z) / (quiet + case.depth), 0, 1)])
+
+
+def reshape_mesh(case, folder):
+    if not (case.bed_shape or case.bank_shape):
+        return
+    path = Path(folder) / 'constant/polyMesh/points'; text = path.read_text()
+    head, body = text[:text.index('\n(') + 2], text[text.index('\n(') + 2:]
+    end = body.rindex('\n)')
+    points = np.array(re.sub(r'[()]', ' ', body[:end]).split(), float).reshape(-1, 3)
+    path.write_text(head + '\n' + '\n'.join('(%.10g %.10g %.10g)' % tuple(q) for q in reshape(case, points)) + body[end:])
+
+
+def survey(points, slope=None):
+    """Plain section and shapes that reproduce surveyed (distance from centre, level) points of half a channel.
+
+    Levels are negative below still water; the points must run out from the centre and end above water."""
+    y, z = np.array(points, float).T
+    require(len(y) >= 3 and y[0] <= 1e-9 and (np.diff(y) >= 0).all() and z[-1] >= 0 and z.min() < 0, 'Survey points must run from the centreline to a bank above water')
+    order = np.maximum.accumulate(z); depth = -z.min(); low = int(np.argmin(z))
+    # The bank is the climb out of the deepest part; a gentle bed below 85% of the depth counts as bed.
+    toe_level = -.85 * depth
+    k = low + int(np.argmax(z[low:] > toe_level)); toe_y = np.interp(toe_level, z[k - 1:k + 1], y[k - 1:k + 1])
+    edge = np.interp(0, order[k - 1:], y[k - 1:]); s = float((edge - toe_y) / (.85 * depth)) if slope is None else slope
+    toe = edge - s * depth
+    require(toe > 0, 'The banks take up the whole section; widen it or steepen the banks')
+    ys = np.linspace(0, toe, 40); zs = np.linspace(-depth, max(z[-1], .5), 40)
+    bed = np.minimum(np.interp(ys, y, z), toe_level) + depth
+    rise = z[k - 1:] + np.arange(len(z) - k + 1) * 1e-9
+    bank = np.interp(zs, np.maximum.accumulate(rise), y[k - 1:]) - (edge + s * zs)
+    bank[zs < toe_level] = np.interp(toe_level, zs, bank) * (zs[zs < toe_level] + depth) / (.15 * depth)
+    clean = lambda a, b: tuple((round(float(p), 4), round(float(q), 4)) for p, q in zip(a, b))
+    return dict(width=round(2 * edge, 4), depth=round(depth, 4), side_slope=round(s, 4), bed_shape=clean(ys, bed), bank_shape=clean(zs, bank))
+
+
 def build(case, folder, sinkage=0., trim=0., previous=None):
     """Write and mesh one attitude, starting from an earlier solution when there is one."""
     folder = Path(folder)
@@ -751,7 +885,11 @@ def build(case, folder, sinkage=0., trim=0., previous=None):
     files, _ = case_files(case, sinkage, trim)
     write(folder, files)
     afloat = case.hull.kind != 'none'
+    control = folder / 'system/controlDict'; text = control.read_text()
+    control.write_text(text.replace('writeFormat binary', 'writeFormat ascii'))
     sh('blockMesh', folder, 'log.blockMesh')
+    control.write_text(text)
+    reshape_mesh(case, folder)
     if afloat:
         sh('surfaceFeatureExtract', folder, 'log.features')
         sh(['snappyHexMesh', '-overwrite'], folder, 'log.snappyHexMesh')
@@ -764,6 +902,13 @@ def build(case, folder, sinkage=0., trim=0., previous=None):
             (folder / '0' / name).unlink(missing_ok=True)
     if afloat:
         sh(['surfaceMeshExtract', '-patches', '(hull)', '-time', '0', 'hull-meshed.stl'], folder, 'log.hull')
+        if case.rise:                                               # weigh the hull as meshed, so it starts in balance
+            hull = read_stl(folder / 'hull-meshed.stl') - np.array([0, case.offset, 0])
+            hull = hull if signed_volume(hull) > 0 else hull[:, ::-1]
+            (weight, moment), (heave, pitch) = buoyancy(hull), stiffness(hull)
+            f = folder / '0/pointDisplacement'
+            f.write_text(f.read_text().replace('hull { type calculated; }', f'hull {{ type vesselRise; weight {weight:.10g}; moment {moment:.10g}; heaveStiffness {heave:.8g}; '
+                         f'pitchStiffness {pitch:.8g}; response 5; smoothing 2; start 1; centre (0 {case.offset} 0); value uniform (0 0 0); }}'))
     return folder
 
 
@@ -773,7 +918,7 @@ def real_time(case, folder, start, duration):
     schemes.write_text(schemes.read_text().replace('localEuler', 'Euler'))
     text = control.read_text()
     text = text[:text.index('startFrom')] + f'''startFrom latestTime; startTime 0; stopAt endTime; endTime {start + duration:g}; deltaT 0.002;
-adjustTimeStep yes; maxCo {case.courant}; maxAlphaCo 1; maxDeltaT {case.step * case.cell / max(case.speed, .5):.4g}; writeControl adjustableRunTime; writeInterval {case.lock.frames if case.lock and case.lock.frames else duration:g};
+adjustTimeStep yes; maxCo {case.courant}; maxAlphaCo 1; maxDeltaT {case.step * case.cell / max(case.top_speed, .5):.4g}; writeControl adjustableRunTime; writeInterval {case.lock.frames if case.lock and case.lock.frames else duration:g};
 purgeWrite {0 if case.lock else 2}; writeFormat binary; writePrecision 8; timeFormat general; timePrecision 9; runTimeModifiable yes;
 '''
     control.write_text(text)
@@ -804,6 +949,12 @@ def forces(folder):
     return np.column_stack([d[:, 0], -d[:, 1] - d[:, 4], d[:, 3] + d[:, 6], d[:, 8], -d[:, 1]])   # bow-down is +My
 
 
+def rise_history(folder):
+    """Clock, rise (m), bow-down trim (radians) and lift over weight of a vessel in a lock."""
+    path = sorted((Path(folder) / 'postProcessing/rise').glob('*/rise.dat'), key=lambda p: float(p.parent.name))[-1]
+    return np.loadtxt(path, ndmin=2).T
+
+
 def lock_history(folder):
     """Clock, chamber level, and per gate: opening, level astern, level ahead, flow towards +x (whole width in full models)."""
     path = sorted((Path(folder) / 'postProcessing/lock').glob('*/lock.dat'), key=lambda p: float(p.parent.name))[-1]
@@ -830,8 +981,8 @@ def bed_change(case, folder):
                          time=series[:, 0], gained=series[:, 1:])
     x = out['bed']['x']
     # Ground first met at the forward end and gone from the aft end; all of it in a still case.
-    whole = (x > lay[1] + case.cell) & (x < lay[0] + case.ground_speed * seconds - case.cell) if case.speed else np.ones(len(x), bool)
-    if case.speed and not whole.any():                              # settled wake: rate over time is change per metre passed
+    whole = (x > lay[1] + case.cell) & (x < lay[0] + case.distance(seconds) * case.ground_speed / case.speed - case.cell) if case.speed and not case.speeds else np.ones(len(x), bool)
+    if case.speed and not case.speeds and not whole.any():                              # settled wake: rate over time is change per metre passed
         out['method'] = 'rate'
         for p in (p for p in out.values() if isinstance(p, dict)):
             k = p['time'] > .7 * p['time'][-1]
@@ -843,6 +994,60 @@ def bed_change(case, folder):
             p['profile'] = p['change'][whole].mean(0)
     out['whole'] = whole
     return out
+
+
+def collapse(case, bank, drop=0.):
+    """Let an undercut or over-steep bank fall. Returns the new (z, retreat) and the fallen area, m2.
+
+    Above an undercut, the bank falls once it overhangs too far. A face fails along a plane when it is
+    taller than Culmann's critical height for soil with undrained strength and no friction. A fast fall
+    in water level, `drop`, removes the water's support while the soil is still wet."""
+    q, s = case.sediment, case.side_slope
+    z = np.linspace(-case.depth, max(q.bank_top, .01), 60)
+    y0 = case.width / 2 + s * z + (np.interp(z, *zip(*bank)) if bank else 0)
+    y = y0.copy()
+    for _ in range(50):
+        old = y.copy()
+        y = np.maximum(y, np.maximum.accumulate(y) - q.overhang)
+        worst, where = 1., None
+        for i in range(len(z) - 3):
+            height, run = z[-1] - z[i], y[-1] - y[i]
+            angle = math.atan2(height, max(run, 1e-9))
+            wet = min(max(-drop - z[i], 0), height)                 # still held up by water
+            weight = G * (q.bank_weight * (height - wet) + (q.bank_weight - RHO) * wet) / height
+            critical = 4 * q.bank_strength / weight * math.sin(angle) / (1 - math.cos(angle))
+            if height / critical > worst * 1.0001:
+                worst, where = height / critical, (i, angle / 2)
+        if where:
+            i, angle = where
+            y[i:] = np.maximum(y[i:], y[i] + (z[i:] - z[i]) / math.tan(angle))
+        if np.allclose(y, old, atol=1e-6):
+            break
+    fallen = float(np.sum((y - y0)[1:] + (y - y0)[:-1]) / 2 * (z[1] - z[0]))
+    return tuple((round(float(a), 5), round(float(b - case.width / 2 - s * a), 5)) for a, b in zip(z, y)), fallen
+
+
+def next_shape(case, change, passages, drop=0.):
+    """Section after many like passages: exchange, then bank failure and its debris."""
+    q, bed, bank = case.sediment, change['bed'], change['bankPort']
+    ys = np.linspace(0, case.toe, 50); zs = np.linspace(-case.depth, max(q.bank_top, .01), 60)
+    y = abs(bed['y']); order = np.argsort(y)
+    even = lambda v: np.convolve(np.pad(v, 1, 'edge'), [.25, .5, .25], 'valid')     # removes cell-to-cell noise only
+    lift = np.interp(ys, *zip(*case.bed_shape)) if case.bed_shape else 0 * ys
+    lift = lift + passages * np.interp(ys, y[order], even(bed['profile'][order]))
+    k = np.argsort(bank['z']); face = -passages * even(bank['profile'][k]) * math.hypot(1, case.side_slope)
+    back = np.interp(zs, *zip(*case.bank_shape)) if case.bank_shape else 0 * zs
+    back = back + np.interp(zs, bank['z'][k], face, right=0.)
+    lift = np.maximum(lift, -(q.bed_layer if q.bed_layer else np.inf) + 0 * lift)
+    shape, fallen = collapse(case, tuple(zip(zs, back)), drop)
+    if fallen * q.debris > 1e-9:                                    # a wedge at the toe, four times as long as it is high
+        high = math.sqrt(fallen * q.debris / 2)
+        lift = lift + np.maximum(high * (1 - (case.toe - ys) / (4 * high)), 0)
+    return dict(bed_shape=tuple((round(float(a), 5), round(float(b), 5)) for a, b in zip(ys, lift)), bank_shape=shape), fallen
+
+
+def top_width(case):
+    return case.width + 2 * (float(np.interp(0, *zip(*case.bank_shape))) if case.bank_shape else 0.)
 
 
 def bed_summary(change):
@@ -878,7 +1083,37 @@ def balance(case, folder, sinkage, trim, weight, tolerance=.004):
                 balanced=bool(abs(step[0]) < tolerance * case.hull.draft and abs(step[1]) * case.hull.length / 2 < 2 * tolerance * case.hull.draft))
 
 
-def run(case, folder, gain=1.):
+def evolve(case, folder):
+    """Reshape the channel over years of passages, working out the flow afresh at each step."""
+    folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); q = case.sediment
+    left, now, previous, start, story, i = q.passages * q.years, case, None, (0., 0.), [], 0
+    (folder / 'case.json').write_text(json.dumps(asdict(case), indent=1) + '\n')
+    keep = lambda years, c, **more: story.append(dict(years=years, width=top_width(c), area=c.area, bed_shape=c.bed_shape, bank_shape=c.bank_shape, **more))
+    keep(0., case)
+    while left > 1e-9 * q.passages:
+        i += 1
+        here = folder / f'step{i}'
+        one = replace(now, sediment=replace(q, years=0., bed_layer=max(q.bed_layer + min([r for _, r in now.bed_shape], default=0.), 1e-4)))
+        log = run(one, here, start=start, previous=previous)
+        change = bed_change(one, here / 'sediment'); info = report(here)
+        # Fast change at first needs short steps; spend the saved ones later, up to three times as many in all.
+        fastest = max(abs(change['bed']['profile']).max(), abs(change['bankPort']['profile']).max(), 1e-30)
+        even_share = left / max(q.steps - i + 1, 1)
+        passages = min(even_share, .05 * case.depth / fastest) if i < 3 * q.steps else left
+        if passages * fastest > .1 * case.depth:
+            print(f'Note: the section moves {passages * fastest:.2f} m in this step. Use more steps for a reliable result.', flush=True)
+        shape, fallen = next_shape(now, change, passages, max(info['fall_at_bank'], 0.))
+        now, left = replace(now, **shape), left - passages
+        keep(q.years * (1 - left / (q.passages * q.years)), now, fallen=fallen, fall_at_bank=info['fall_at_bank'], return_current=info['theory']['return_current'], drag=info['drag'])
+        (folder / 'evolution.json').write_text(json.dumps(story, indent=1) + '\n')
+        print(f"Year {story[-1]['years']:.1f}: width {story[-1]['width']:.2f} m, section {now.area:.1f} m2, bank fall {fallen:.2f} m2", flush=True)
+        previous, start = here / 'sediment', (log[-1]['sinkage'] + log[-1]['step'][0], log[-1]['trim'] + log[-1]['step'][1])
+    return story
+
+
+def run(case, folder, gain=1., start=(0., 0.), previous=None):
+    if case.sediment and case.sediment.years:
+        return evolve(case, folder)
     folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
     (folder / 'case.json').write_text(json.dumps(asdict(case), indent=1) + '\n')
     for text in warnings(case):
@@ -891,12 +1126,12 @@ def run(case, folder, gain=1.):
         return lock_history(here)
     v, f = hull_surface(case.hull)
     weight = buoyancy(v[f])
-    sinkage = trim = 0.
-    previous, log = None, []
+    sinkage, trim = start
+    first, log = previous is None, []
     clearance = case.depth - case.hull.draft
-    for i in range(case.attitudes):
+    for i in range(case.attitudes if first else 1):
         here = build(case, folder / f'attitude{i}', sinkage, trim, previous)
-        solve(case, here, case.duration if i == 0 else round(case.duration / 2), startup=i == 0)
+        solve(case, here, case.duration if first and i == 0 else round(case.duration / 2), startup=first and i == 0)
         result = balance(case, here, sinkage, trim, weight)
         log.append(result)
         (folder / 'attitudes.json').write_text(json.dumps(log, indent=1) + '\n')
@@ -950,8 +1185,7 @@ def report(folder):
     log = json.loads((folder / 'attitudes.json').read_text())
     here = folder / f'attitude{len(log) - 1}'
     points = np.asarray(water_surface(here).points)
-    bank = case.width / 2 - 1.5
-    x, z = level_along(points, bank)
+    x, z = level_along(points, top_width(case) / 2 - 1.5, max(1., 1.6 * case.cell_y))
     beside = abs(x) < .3 * case.hull.length
     # Level the bank sees before the vessel arrives: clear of the bow, short of the absorbing stretch.
     edge = case.hull.length * (.5 + .4 * case.ahead)
@@ -971,10 +1205,41 @@ def report(folder):
     return out
 
 
+def section(case, top=None):
+    """Half of the present section as (distance from centre, level), from the centreline to the top of the bank."""
+    ys = np.linspace(0, case.toe, 60); lift = np.interp(ys, *zip(*case.bed_shape)) if case.bed_shape else 0 * ys
+    top = top if top is not None else (case.sediment.bank_top if case.sediment else .5)
+    zs = np.linspace(-case.depth, max(top, .01), 60); back = np.interp(zs, *zip(*case.bank_shape)) if case.bank_shape else 0 * zs
+    z = zs + np.interp(case.toe, ys, lift) * np.clip(1 - (zs + case.depth) / (.4 * case.depth), 0, 1)
+    return np.vstack([np.column_stack([ys, lift - case.depth]), np.column_stack([case.width / 2 + case.side_slope * zs + back, z])])
+
+
+def plot_evolution(folder, case, figure):
+    story = json.loads((folder / 'evolution.json').read_text()); a, b = figure.subplots(2, 1)
+    for i, s in enumerate(story):
+        now = replace(case, bed_shape=tuple(map(tuple, s['bed_shape'])), bank_shape=tuple(map(tuple, s['bank_shape'])))
+        y, z = section(now).T; share = i / max(len(story) - 1, 1)
+        a.plot(y, z, color=(.12 + .7 * share, .44, .70 - .55 * share), lw=1 + 1.4 * (i in (0, len(story) - 1)), label=f"Year {s['years']:g}" if i in (0, len(story) - 1) else None)
+    a.axhline(0, color='#8b979d', lw=.8, ls=':'); a.set(title='Half section, from the centreline to the bank', xlabel='m from centre', ylabel='m'); a.legend(frameon=False, fontsize=8)
+    years = [s['years'] for s in story]
+    b.plot(years, [s['width'] for s in story], color='#1f6fb2', marker='o'); b.set(title='Channel width at the water surface', xlabel='Years', ylabel='m')
+    for ax in (a, b):
+        ax.title.set_size(10); ax.tick_params(labelsize=8); ax.xaxis.label.set_size(8); ax.yaxis.label.set_size(8)
+    first, last = story[0], story[-1]
+    lines = [f"Over {last['years']:g} years the channel goes from {first['width']:.1f} to {last['width']:.1f} m wide, and its section from {first['area']:.0f} to {last['area']:.0f} m².",
+             f"Bank falls add up to {sum(s.get('fallen', 0) for s in story):.1f} m² on each side."]
+    falls = [s['fall_at_bank'] for s in story[1:]]
+    lines.append(f"Water fall at the bank per passage goes from {100 * falls[0]:.1f} to {100 * falls[-1]:.1f} cm as the shape changes.")
+    lines.append('Same vessel, speed and soil throughout. Tides, other traffic, storms and vegetation are not included.')
+    return '\n'.join(lines)
+
+
 def plot_results(folder, figure):
     """Draw a finished run on a matplotlib figure; returns a plain-language summary."""
     folder = Path(folder); case = load(folder / 'case.json')
     figure.clear(); lines = []
+    if case.sediment and case.sediment.years:
+        return plot_evolution(folder, case, figure)
     here = folder / ('passage' if case.lock else 'sediment')
     sediment = bed_change(case, here) if case.sediment else None
     axes = np.atleast_1d(figure.subplots(1 + 2 * bool(sediment) + bool(case.lock), 1)).tolist()
@@ -987,13 +1252,14 @@ def plot_results(folder, figure):
         ax = axes.pop(0)
         for level, name, colour in ((h['gates'][0]['astern'], 'Astern of lock', grey), (h['chamber'], 'Chamber', blue), (h['gates'][-1]['ahead'], 'Ahead of lock', dark)):
             ax.plot(h['time'], np.where(level < -case.depth + .01, np.nan, level), color=colour, label=name)
+        if case.rise:
+            t, up, trim, _ = rise_history(here); ax.plot(t, up, color=orange, ls='--', label='Vessel rise')
+            lines.append(f'Vessel ends {up[-1]:+.2f} m from its starting height, after a rise of up to {up.max():.2f} m.')
         ax.set(title='Water level', ylabel='m', xlabel='Seconds'); ax.legend(frameon=False, fontsize=8)
         lines.append(f"Chamber level ends at {h['chamber'][-1]:.2f} m; largest flow through a gate {max(abs(g['flow']).max() for g in h['gates']) * (1 if case.full else 2):.1f} m³/s.")
-        if case.speed:
-            lines.append('The chamber average is approximate while a vessel is inside.')
     else:
         log = json.loads((folder / 'attitudes.json').read_text()); info = report(folder)
-        x, z = level_along(np.asarray(water_surface(folder / f'attitude{len(log) - 1}').points), case.width / 2 - 1.5)
+        x, z = level_along(np.asarray(water_surface(folder / f'attitude{len(log) - 1}').points), top_width(case) / 2 - 1.5, max(1., 1.6 * case.cell_y))
         ax = axes.pop(0); ax.plot(x, 100 * z, color=blue); ax.axhline(0, color=grey, lw=.8)
         ax.axvspan(-case.hull.length / 2, case.hull.length / 2, color='#5b4a48', alpha=.12, lw=0)
         ax.set(title='Water level at the bank (vessel shaded, moving right)', ylabel='cm', xlabel='m from midships')
