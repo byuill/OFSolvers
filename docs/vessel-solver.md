@@ -1,7 +1,9 @@
 # Vessel wake solver, with locks, sediment and bed change
 
-Status, 26 December 2026. **Experimental.** Checked against canal theory and simple balances.
-**Not yet compared with a measured passage, model test or real lock.**
+Status, 27 December 2026. **Experimental.** Checked against canal theory and simple balances. One
+[comparison with tanker model tests](validation/tanker-canal/README.md) gave **mixed results**: sinkage was
+2% low at the highest speed but 20% and 43% low at the slower two. Not yet compared with a measured
+passage or a real lock.
 
 The vessel is held still while the water, bed and banks move past it. The mesh is fitted to the
 hull. This replaces the earlier approach of pushing a hull through a fixed mesh, which was
@@ -210,6 +212,19 @@ the canal's width, so it is expected to overstate the fall there.
 | Flow coefficient, gap of 5.3 m | 0.68 |
 | Flow coefficient, gap of 2.7 m (under 5 cells) | 0.46, too low |
 
+These lock figures predate a fix that stopped the chamber floor from being raised by one cell, so
+flow is now somewhat higher. That fault also hid erosion on the chamber bed.
+
+**Full lockage** (`lock-full-cycle.json`): a 20 m boat enters, stops, rises and leaves in one run. It ended
+0.58 m up for a 0.6 m difference in level. A moored barge in a second test ended 0.356 m up for 0.36 m.
+
+**Salt wedge**, 25 g/kg against fresh water, 4 m deep: the front ran at about 0.41 √(g′h), against 0.50 for ideal flow
+without friction. Expect exchange to be slightly slow. Salt was conserved to within 0.1 kg in 73 t.
+
+**Reshaping** (`barge-reshaping.json`), placeholder soil, 3,000 barges a year for 10 years: the bed scours under the
+sailing line, then slows as the canal deepens. Width went from 45.0 to 45.4 m. A coarser choice of steps gave
+45.5 m and a section 1 m² larger, out of 162 m². No bank failed in that run.
+
 **Native checks** (`tests/openfoam/validate_vessel.py`): lift matches displaced water within 1%,
 propeller thrust and swirl act the right way, absorbing ends cut a late surge from 7,960 to 580 N,
 and each gate type holds water when shut and passes it when open.
@@ -224,6 +239,6 @@ and each gate type holds water when shut and passes it when open.
 
 ## Next
 
-1. Compare with a measured passage or published confined-canal test.
-2. Let the vessel slow, stop and rise in the chamber.
+1. Repeat the tanker comparison with a finer mesh and a longer canal ahead.
+2. Compare with a measured drawdown record and a measured salt lockage.
 3. Run Freshwater Bayou vessels at observed speeds.
