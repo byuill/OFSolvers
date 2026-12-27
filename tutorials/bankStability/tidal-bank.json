@@ -1,0 +1,60 @@
+{
+ "bank": {
+  "face": [
+   [
+    20.5,
+    -4
+   ],
+   [
+    22.8,
+    0.6
+   ]
+  ],
+  "soils": [
+   {
+    "name": "Soft marsh (placeholder)",
+    "thickness": 1.5,
+    "cohesion": 2.5,
+    "friction": 20,
+    "weight": 13,
+    "suction_angle": 10,
+    "critical": 0.3
+   },
+   {
+    "name": "Clay"
+   }
+  ]
+ },
+ "water": {
+  "source": "levels",
+  "points": [
+   [
+    0,
+    0.3,
+    0.2
+   ],
+   [
+    28800,
+    -0.7,
+    0.8
+   ],
+   [
+    43200,
+    -0.8,
+    0.2
+   ],
+   [
+    64800,
+    0.1,
+    0.8
+   ],
+   [
+    86400,
+    0.3,
+    0.2
+   ]
+  ]
+ },
+ "repeats": 3,
+ "each": 10
+}

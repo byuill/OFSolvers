@@ -57,6 +57,7 @@ Choose **Vessels, locks and bed** in the sidebar, load an example, then change i
 | Channel | Trapezoid, rectangle or surveyed section; width, depth, bank slope, roughness |
 | Vessel | Hull type and size, speed, current, sailing line, sinkage and trim, propellers, stopping and rising in a lock |
 | Lock and gates | Chamber size, starting water levels, saltwater intrusion, gate type, and when and how fast each gate moves |
+| Tide | Tide at the sea or a gauge file, canal length, side storage, and how many moments of the tide to run |
 | Sediment and bed | Sediment, supply from the open ends, bed and bank erosion, rolling sand, reshaping over years, bank strength |
 | Mesh and run | Cell sizes, model length, processor cores |
 
@@ -71,6 +72,22 @@ the gates and vessel. Problems that would stop a run are listed below it.
 Build the solver parts first: `wmake libso applications/libraries/vesselSources` and
 `wmake applications/solvers/sedimentInterFoam`. Movies and results also need
 `requirements-vessel.txt`. See the [vessel solver guide](docs/vessel-solver.md) for limits.
+
+## Bank stability
+
+![A layered bank in the desktop app](docs/images/bank-stability-page.png)
+
+Choose **Bank stability** in the sidebar to see whether a bank stands or falls as the water changes.
+
+| Page | What you set |
+| --- | --- |
+| Bank and soil | Bank shape, soil layers, water table, cracks, roots and loads |
+| Channel water | Levels from a table, a file, a vessel, tide or lock run, or any saved OpenFOAM case with a free surface |
+| Time | How often to play the water record, how much wear each play stands for, and what may fail |
+
+**Show results** draws the weakest moment. Move the time slider to step through the run. **Use the new shape on
+the Vessels page** sends the changed bank back for the next flow run. See the
+[bank stability guide](docs/bank-stability.md) for limits.
 
 ## Workflow and case folder
 
