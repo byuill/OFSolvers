@@ -140,7 +140,8 @@ class Movie:
         c, k, h = self.case, self.lock, self.history
         fig = self.fig = plt.figure(figsize=inches, dpi=dpi, facecolor=PAPER)
         fig.text(.04, .965, 'Workboat passing through a lock' if c.hull.kind == 'workboat' else 'Lock operation', size=23, weight='bold', color=INK, va='top')
-        fig.text(.04, .905, f'Chamber {k.length:.0f} m by {k.width:.1f} m, {' and '.join(dict.fromkeys(g.kind for g in k.gates))} gates in orange' + (f'; {c.hull.length:.0f} m boat at {c.speed:.1f} m/s' if c.speed else ''), size=14.5, color=MUTED, va='top')
+        kinds = ' and '.join(dict.fromkeys(g.kind for g in k.gates))
+        fig.text(.04, .905, f'Chamber {k.length:.0f} m by {k.width:.1f} m, {kinds} gates in orange' + (f'; {c.hull.length:.0f} m boat at {c.speed:.1f} m/s' if c.speed else ''), size=14.5, color=MUTED, va='top')
         self.image = fig.add_axes([0, .335, 1, .53]); self.image.axis('off')
         m = matplotlib.cm.ScalarMappable(matplotlib.colors.Normalize(*self.range), WATER)
         cb = fig.colorbar(m, cax=fig.add_axes([.7, .345, .25, .014]), orientation='horizontal'); cb.outline.set_visible(False)
