@@ -50,8 +50,16 @@ water table or the safety factor. For example, 30 plays of a tidal day with `eac
 | Published one-layer safety factor equation, with different levels in bank and channel | within 0.2% |
 | Fully drowned bank against its weight in water | within 1% |
 | Undercut block | within 2% |
+| Quick search for the weakest plane against trying them all | within 1% |
 | Water table under a daily tide, fading inland | within 6% |
 | Wear of upright and sloping faces | within 1% |
+
+## Example: tide and barges together
+
+`tutorials/vesselWake/barge-tide.json` gives a tidal day with four 3D barge passages. With ten barges a day, the canal's own 1 in 2.5
+bank had a safety factor of at least 4.3. A much steeper bank of the same soft soil went from about 1.8 at the start to a low of
+1.35, when a barge passed at low water. Each passage took about 0.1 to 0.2 off the safety factor for a minute. The steep bank used
+stresses from the gentler canal, so treat it as an illustration.
 
 ## Limits
 

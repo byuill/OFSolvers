@@ -201,18 +201,24 @@ class Section:
     def weakest_slide(self, level):
         """Lowest safety factor over start heights and angles: (factor, row, angle, area)."""
         n, tall = len(self.mid), self.z[-1] - self.z[0]
-        rows, angles = np.arange(0, int(.93 * n), 4), np.radians(np.arange(12., 89., 3.))
-        best = (np.inf, 0, math.pi / 4, 0.)
-        for spread in (None, 1):
-            if spread:
-                if not np.isfinite(best[0]):
-                    break
-                rows = np.unique(np.clip(best[1] + np.arange(-3, 4), 0, int(.95 * n))); angles = np.clip(best[2] + np.radians(np.arange(-2.5, 2.6, .5)), .1, 1.56)
+        # Planes often start where the soil changes, so those rows are always tried
+        change = np.where(np.diff(self.layer))[0]
+        rows = np.unique(np.clip(np.r_[np.arange(0, .93 * n, 4), change, change + 1, change + 2], 0, .95 * n).astype(int)); angles = np.radians(np.arange(12., 89., 3.))
+
+        def search(rows, angles):
             f, area = self.slide(level, rows[:, None], angles[None, :])
-            f = np.where(area > 2e-3 * tall ** 2, f, np.inf)        # ignore crumbs
-            i, k = np.unravel_index(np.argmin(f), f.shape)
-            if f[i, k] < best[0]:
-                best = (float(f[i, k]), int(rows[i]), float(angles[k]), float(area[i, k]))
+            return np.where(area > 2e-3 * tall ** 2, f, np.inf), area  # ignore crumbs
+        f, _ = search(rows, angles); each = f.min(1); best = (np.inf, 0, math.pi / 4, 0.); tried = []
+        for i in np.argsort(each):                                  # look closer around the three weakest, well apart
+            if not np.isfinite(each[i]) or len(tried) == 3:
+                break
+            if any(abs(rows[i] - r) < 6 for r in tried):
+                continue
+            tried.append(rows[i]); near = np.unique(np.clip(rows[i] + np.arange(-3, 4), 0, int(.95 * n)))
+            turn = np.clip(angles[np.argmin(f[i])] + np.radians(np.arange(-2.5, 2.6, .5)), .1, 1.56)
+            g, area = search(near, turn); a, k = np.unravel_index(np.argmin(g), g.shape)
+            if g[a, k] < best[0]:
+                best = (float(g[a, k]), int(near[a]), float(turn[k]), float(area[a, k]))
         return best
 
     def weakest_overhang(self, level):

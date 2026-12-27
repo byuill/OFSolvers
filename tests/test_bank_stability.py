@@ -133,3 +133,27 @@ def test_case_file_run_picture_and_bad_input(tmp_path):
             b.water(bad, tmp_path)
     with pytest.raises(ValueError):
         b.Bank(face=((0., 1.), (0., 0.)))
+
+
+def test_quick_search_finds_the_weakest_plane():
+    rng = np.random.default_rng(1); marsh = replace(b.SOILS['Soft marsh (placeholder)'], thickness=1.5)
+    for _ in range(12):
+        bank = b.Bank(face=((20., -4.), (20. + rng.uniform(.5, 5), .6)), soils=(marsh, b.SOILS['Clay']), crack=rng.uniform(0, .5))
+        s = section(bank, rng.uniform(-1.5, .3)); s.y[s.z > -.9] += rng.uniform(0, .4); s.table[1:] += .3
+        every, area = s.slide(s.table[0], np.arange(0, 114)[:, None], np.radians(np.arange(8, 89.5, .5))[None, :])
+        assert s.weakest_slide(s.table[0])[0] <= np.where(area > 2e-3 * 4.6 ** 2, every, np.inf).min() * 1.01
+
+
+def test_tidal_day_with_passages(tmp_path, monkeypatch):
+    import vessel_case as vc
+    from tide import Tide
+    hours = np.linspace(0, 24.84, 50); case = vc.Case(tide=Tide())
+    (tmp_path / 'case.json').write_text(json.dumps(vc.asdict(case)))
+    (tmp_path / 'tide.json').write_text(json.dumps(dict(day=dict(hours=list(hours), level=list(.3 * np.cos(hours / 4)), current=[.2] * 50), stages=[dict(hour=1.), dict(hour=13.)])))
+    t = np.linspace(0, 60, 31); used = []
+    def seen(folder):
+        used.append(folder.name); return dict(time=t, level=-.2 * np.sin(np.pi * t / 60), z=np.linspace(-4, .05, 9), stress=np.full((31, 9), 3.))
+    monkeypatch.setattr(b, 'passage', seen); r = b.from_tide(tmp_path, per_day=4)
+    tide = np.interp(r.time / 3600, hours, .3 * np.cos(hours / 4)); drop = tide - r.level
+    assert sorted(used) == ['stage1', 'stage2'] and drop.max() == pytest.approx(.2, abs=.002) and ((drop[1:] > .199) & (drop[:-1] <= .199)).sum() == 4
+    s = r.on(np.array([-2.]), .025, -4.)[:, 0]; assert s.max() == pytest.approx(3.) and 0 < s.min() < .5
