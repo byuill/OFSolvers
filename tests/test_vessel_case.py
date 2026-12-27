@@ -165,3 +165,18 @@ def test_next_shape_keeps_eroded_soil_on_the_books():
     shape, fallen = v.next_shape(c, dict(bed=bed, bankPort=bank), 10000)
     new = v.replace(c, **shape)
     assert fallen == 0 and new.area - c.area == pytest.approx(2 * (.1 * c.toe + .2 * 2 ** .5 * 4), rel=.06)
+
+
+def test_salt_settings_reach_the_solver():
+    lock = v.Lock(length=40, width=10, floor=-4, top=2, gates=(v.Gate(-20.), v.Gate(20.)), frames=5.)
+    c = Case(speed=0, width=30, depth=4, domain=(-60, 60), hull=Hull(kind='none', draft=2.), cell=.5, lock=lock, salt=v.Salt(astern=1., chamber=3., ahead=20.))
+    files, _ = v.case_files(c)
+    assert 'vesselSalt' in files['system/fvOptions'] and 'inletValue uniform 20.0' in files['0.orig/salt']
+    assert files['0.orig/p_rgh'].count('vesselPoolPressure') == 2 and 'salinity 1.0' in files['0.orig/p_rgh']
+    assert 'volScalarFieldValue salt 3 ' in files['system/setFieldsDict']
+    assert 'salt' not in v.case_files(v.replace(c, salt=None))[0]['system/setFieldsDict']
+    assert v.from_dict(v.json.loads(v.json.dumps(v.asdict(c)))) == c
+    with pytest.raises(ValueError):
+        v.replace(c, lock=None, domain=(), speed=1., hull=Hull())
+    with pytest.raises(ValueError):
+        v.Salt(ahead=60.)

@@ -150,6 +150,24 @@ class Sediment:
 
 
 @dataclass(frozen=True)
+class Salt:
+    """Salinity at the start, g/kg, on each side of a lock and in its chamber."""
+    astern: float = 0.
+    chamber: float = 0.
+    ahead: float = 20.
+    lockages: float = 10.            # like this one, per day, for the daily figure
+    contraction: float = 7.7e-4      # relative density gained per g/kg
+
+    def __post_init__(self):
+        require(all(math.isfinite(q) and 0 <= q <= 45 for q in (self.astern, self.chamber, self.ahead)), 'Salinity must lie between 0 and 45 g/kg')
+        require(self.lockages >= 0 and 0 <= self.contraction < .01, 'Check lockages per day and contraction')
+
+    @property
+    def values(self):
+        return self.astern, self.chamber, self.ahead
+
+
+@dataclass(frozen=True)
 class Case:
     speed: float = 1.8               # through the water, m/s
     speeds: tuple = ()               # with a lock: (seconds, m/s) points; the vessel may slow, stop and set off again
@@ -180,6 +198,7 @@ class Case:
     sediment: object = None          # a Sediment, solved once the flow has settled
     bed_shape: tuple = ()            # (y, rise of the bed) from the plain section, both sides alike, m
     bank_shape: tuple = ()           # (z, retreat of the bank) from the plain section, m
+    salt: object = None              # a Salt, with a lock
     domain: tuple = ()               # (aft x, forward x) of the mesh, even cells throughout; needed with a lock
 
     def __post_init__(self):
@@ -191,7 +210,7 @@ class Case:
             times = [t for t, _ in self.speeds]
             require(times == sorted(set(times)) and all(v >= 0 for _, v in self.speeds), 'Speed timetable times must rise and speeds cannot be negative')
             require(not self.speeds or self.speeds[0][1] == self.speed, 'The speed timetable must start at the vessel speed')
-            require(self.lock.width < 2 * self.toe and self.lock.floor >= -self.depth, 'The lock must fit in the channel')
+            require(self.lock.width + 6 * self.cell_y <= 2 * self.toe + 1e-9 and self.lock.floor >= -self.depth, 'The lock must fit in the channel with three cells of wall on each side')
             require(all(g.thickness >= 2 * self.cell - 1e-9 for g in self.lock.gates), 'Gates need at least two cells through their thickness')
             require(self.hull.kind == 'none' or self.hull.beam + 2 * self.cell_y < self.lock.width, 'The vessel does not fit in the lock')
             require(self.hull.kind == 'none' or self.hull.draft + 2 * self.cell_z < -self.lock.floor + min(self.lock.levels), 'The vessel needs clearance over the sill')
@@ -206,17 +225,19 @@ class Case:
             require(self.depth - max(under, default=0.) > self.hull.draft + 2 * self.cell_z, 'The bed has risen too close to the keel')
         require(not self.sediment or not (self.lock and self.lock.floor > -self.depth + 1e-6), 'With sediment, set the chamber floor at the channel bed')
         require(self.lock or not (self.speeds or self.rise), 'A speed timetable and rising vessel need a lock')
+        require(not self.salt or (self.lock and len(self.lock.gates) == 2), 'Salt needs a lock with two gates')
         require(not (self.rise and self.sediment), 'Sediment cannot be combined with a rising vessel')
         require(self.speed > 0 or (self.speed == 0 and self.lock), 'Only a lock case can have a vessel at rest')
         require(not self.current or not self.lock, 'A current cannot be combined with a lock; set different water levels instead')
         require(self.speed == 0 or self.ground_speed > 0, 'The vessel must make headway over the ground')
         require(self.hull.kind != 'none' or (self.lock and not self.propeller), 'Only a lock case can run without a vessel')
         require(min(self.width, self.depth, self.cell, self.cell_y, self.cell_z) > 0, 'Case sizes must be positive')
-        require(self.hull.draft + 2 * self.cell_z < self.depth, 'The vessel needs clearance above the bed')
-        require(self.width / 2 - self.side_slope * self.hull.draft > self.hull.beam / 2 + abs(self.offset), 'The vessel touches the banks')
+        afloat = self.hull.kind != 'none'
+        require(not afloat or self.hull.draft + 2 * self.cell_z < self.depth, 'The vessel needs clearance above the bed')
+        require(not afloat or self.width / 2 - self.side_slope * self.hull.draft > self.hull.beam / 2 + abs(self.offset), 'The vessel touches the banks')
         require(self.full or not self.offset, 'An off-centre vessel needs a full model')
         require(not self.side_slope or self.width > 2 * self.side_slope * self.depth, 'Side slopes meet above the bed')
-        require(self.toe - abs(self.offset) > self.hull.beam / 2 + 2 * self.cell_y, 'The vessel must fit over the flat part of the bed')
+        require(not afloat or self.toe - abs(self.offset) > self.hull.beam / 2 + 2 * self.cell_y, 'The vessel must fit over the flat part of the bed')
 
     @property
     def area(self):
@@ -234,7 +255,7 @@ class Case:
     @property
     def pools(self):
         """Ends held at a water level instead of a steady stream."""
-        return bool(self.lock) and (self.speed == 0 or bool(self.speeds) or not self.lock.level)
+        return bool(self.lock) and (self.speed == 0 or bool(self.speeds) or bool(self.salt) or not self.lock.level)
 
     @property
     def top_speed(self):
@@ -294,6 +315,8 @@ def from_dict(data):
         data['lock'] = Lock(**{**k, 'levels': tuple(k.get('levels', (0., 0., 0.)))})
     if data.get('sediment') is not None:
         data['sediment'] = Sediment(**data['sediment'])
+    if data.get('salt') is not None:
+        data['salt'] = Salt(**data['salt'])
     for name in ('bed_shape', 'bank_shape'):
         data[name] = tuple(map(tuple, data.get(name, ())))
     data['speeds'] = tuple(map(tuple, data.get('speeds', ())))
@@ -543,24 +566,25 @@ def still_water(case):
     """Starting water level, and pressure to match, in each pool."""
     big, rows = 1e4, []
 
-    def fill(x0, x1, y0, y1, level):
+    def fill(x0, x1, y0, y1, level, salinity=0.):
         box = f'({x0:.6g} {y0:.6g} {{}}) ({x1:.6g} {y1:.6g} {{}})'
         for low, high, alpha in ((-big, level, 1), (level, big, 0)):
-            values = f'fieldValues ( volScalarFieldValue alpha.water {alpha} volScalarFieldValue p_rgh {RHO * G * level * alpha:.8g} );'
+            values = f'fieldValues ( volScalarFieldValue alpha.water {alpha} volScalarFieldValue p_rgh {RHO * G * level * alpha:.8g}{f" volScalarFieldValue salt {salinity * alpha:.6g}" if case.salt else ""} );'
             for kind in ('boxToCell', 'boxToFace'):
                 rows.append(f'    {kind} {{ box {box.format(f"{low:.6g}", f"{high:.6g}")}; {values} }}')
     k, dz = case.lock, layout(case)['surface_cell']
-    if not k or k.level:
+    if not k or (k.level and not case.salt):
         fill(-big, big, -big, big, 0.)
     else:
         levels = [round(q / dz) * dz for q in k.levels]             # on cell faces, or the pools start by sloshing
-        fill(-big, big, -big, big, levels[0])
+        salts = case.salt.values if case.salt else (0., 0., 0.)
+        fill(-big, big, -big, big, levels[0], salts[0])
         edges = np.arange(-math.ceil(k.width / 2 / case.cell_y) - 1, math.ceil(k.width / 2 / case.cell_y) + 1) * case.cell_y
-        for g, level in zip(k.gates, levels[1:]):
+        for g, level, salinity in zip(k.gates, levels[1:], salts[1:]):
             for y in edges:
-                fill(k.centre + float(g.line(y + case.cell_y / 2, k.width / 2)), big, y, y + case.cell_y, level)
+                fill(k.centre + float(g.line(y + case.cell_y / 2, k.width / 2)), big, y, y + case.cell_y, level, salinity)
             for y0, y1 in ((-big, edges[0]), (edges[-1] + case.cell_y, big)):
-                fill(k.centre + g.x, big, y0, y1, level)
+                fill(k.centre + g.x, big, y0, y1, level, salinity)
     return foam('setFieldsDict', 'defaultFieldValues ( volScalarFieldValue alpha.water 0 );\nregions\n(\n' + '\n'.join(rows) + '\n);')
 
 
@@ -578,6 +602,9 @@ def options(case, sinkage):
     for name, start, end, size, speed in (('Astern', x0 + aft, x0, aft, celerity + V), ('Ahead', x1 - fore, x1, fore, celerity)):
         text += f'''
 waveDamping{name} {{ type vesselWaveDamping; active yes; selectionMode all; start {start:.6g}; end {end:.6g}; rate {(3 * celerity if case.pools else 9 * speed) / size:.6g}; velocity ({-V} 0 0); {speeds} }}'''
+    if case.salt:
+        text += f'''
+salt {{ type vesselSalt; active yes; selectionMode all; contraction {case.salt.contraction}; }}'''
     text += f'''
 airLimit {{ type vesselAirLimit; active yes; selectionMode all; maxSpeed {case.air_speed * max(V, 2):.6g}; }}
 monitor {{ type vesselMonitor; active yes; selectionMode all; hullPatches ({'hull' if case.hull.kind != 'none' else ''}); wallPatches (bed "bank.*"); centre (0 {case.offset} 0); interval 5; }}'''
@@ -670,6 +697,15 @@ solver vesselRise; vesselRiseCoeffs
     hull hull; min ({-h.length / 2} {case.offset - h.beam / 2} {-h.draft}); max ({h.length / 2} {case.offset + h.beam / 2} {h.freeboard});
     reach ({max(.6 * h.length, 2 * h.beam)} {side:.6g} 0); bottom {-case.depth + max([r for _, r in case.bed_shape], default=0.) :.6g};
 }}''')
+    if case.salt:
+        q, dz = case.salt, lay['surface_cell']
+        flat = [round(v / dz) * dz for v in case.lock.levels]
+        ends = {'inlet': (flat[2], q.ahead), 'outlet': (flat[0], q.astern)}
+        for name, (level, salinity) in ends.items():
+            fields['p_rgh'] = re.sub(name + r' \{[^}]*\}', f'{name} {{ type vesselPoolPressure; level {level:.8g}; salinity {salinity}; contraction {q.contraction}; value uniform 0; }}', fields['p_rgh'])
+        fields['salt'] = field('salt', '[0 0 0 0 0 0 0]', '0', {**centre,
+            **{n: f'type inletOutlet; phi phi; inletValue uniform {s}; value uniform {s};' for n, (_, s) in ends.items()},
+            '"(top|hull)"': 'type zeroGradient;', ground: 'type zeroGradient;'})
     if case.sediment:
         q = case.sediment
         ends = {'inlet': q.ahead, 'outlet': q.astern}
@@ -723,10 +759,10 @@ gradSchemes { default Gauss linear; limitedGrad cellLimited Gauss linear 1; }
 divSchemes
 {
     div(rhoPhi,U) Gauss linearUpwind limitedGrad; div(phi,alpha) Gauss vanLeer; div(phirb,alpha) Gauss linear;
-    div(phi,k) Gauss upwind; div(phiSed,C) Gauss upwind; div(phi,omega) Gauss upwind; div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;
+    div(phi,k) Gauss upwind; div(phiSalt,salt) Gauss vanLeer; div(phiSaltUpwind,salt) Gauss upwind; div(phiSed,C) Gauss upwind; div(phi,omega) Gauss upwind; div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;
 }
-laplacianSchemes { default Gauss linear limited 0.33; laplacian(Ds,C) Gauss linear uncorrected; }
-interpolationSchemes { default linear; }
+laplacianSchemes { default Gauss linear limited 0.33; laplacian(Ds,C) Gauss linear uncorrected; laplacian(DSaltf,salt) Gauss linear uncorrected; }
+interpolationSchemes { default linear; interpolate(DSalt) harmonic; }
 snGradSchemes { default limited 0.33; }
 wallDist { method meshWave; }'''),
         'system/fvSolution': foam('fvSolution', f'''solvers
@@ -737,6 +773,7 @@ wallDist { method meshWave; }'''),
     p_rgh {{ solver GAMG; smoother DIC; tolerance 1e-6; relTol 0.01; maxIter 60; }}
     p_rghFinal {{ $p_rgh; relTol 0.005; }}
     "cellDisplacement.*" {{ solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.01; }}
+    "salt.*" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0; }}
     "C.*" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-12; relTol 0; }}
     "(U|k|omega).*" {{ solver smoothSolver; smoother symGaussSeidel; nSweeps 1; tolerance 1e-8; relTol 0.1; minIter 1; }}
 }}
@@ -785,6 +822,8 @@ def warnings(case):
         moved = [round(q / dz) * dz for q in k.levels]
         if max(abs(a - b) for a, b in zip(moved, k.levels)) > .005:
             out.append('Water levels rounded to the mesh: ' + ', '.join(f'{q:.2f}' for q in moved) + ' m.')
+        if case.salt and not k.frames:
+            out.append('Set how often to save the flow: salt totals and movies are worked out from saved flow.')
         for g in k.gates:
             times = np.array(g.opening)
             if len(times) > 1:
@@ -947,6 +986,44 @@ def forces(folder):
     path = sorted((Path(folder) / 'postProcessing/vessel').glob('*/forces.dat'))[-1]
     d = np.loadtxt(path, ndmin=2)
     return np.column_stack([d[:, 0], -d[:, 1] - d[:, 4], d[:, 3] + d[:, 6], d[:, 8], -d[:, 1]])   # bow-down is +My
+
+
+def salt_slices(case, folder):
+    """Salinity along the middle of the lock at each saved time, on a grid fixed to the lock, and the
+    salt above its starting level in each pool (kg, whole width). Kept in salt.npz."""
+    import pyvista
+    from scipy.interpolate import griddata
+    folder = Path(folder); cache, here, k = folder / 'salt.npz', folder / 'passage', case.lock
+    if cache.exists():
+        return dict(np.load(cache))
+    (here / 'case.foam').touch(); reader = pyvista.POpenFOAMReader(str(here / 'case.foam')); reader.cell_to_point_creation = False
+    times = [t for t in reader.time_values if t >= case.startup]
+    x0, x1 = case.domain[0] - k.centre, case.domain[1] - k.centre + case.distance(k.duration)
+    x, z = np.linspace(x0, x1, 400), np.linspace(-case.depth, k.top + .4, 70); X, Z = np.meshgrid(x, z, indexing='ij')
+    first = [k.gates[0].x, k.gates[1].x]; salts, water, excess = [], [], []
+    for t in times:
+        reader.set_active_time_value(t); g = reader.read()['internalMesh']; c = g.cell_centers().points
+        s, a = np.asarray(g.cell_data['salt'], float), np.clip(np.asarray(g.cell_data['alpha.water'], float), 0, 1); s = np.where(a > .02, np.maximum(s, 0), 0)
+        at = c[:, 0] - k.centre + case.distance(t - case.startup)
+        volume = abs(np.asarray(g.compute_cell_sizes(length=False, area=False)['Volume'], float)) * (1 if case.full else 2)
+        # A pool starts at the shut gate's face, wherever across the lock that is
+        aft, fore = at < k.gates[0].line(c[:, 1], k.width / 2), at > k.gates[1].line(c[:, 1], k.width / 2)
+        excess.append([(volume * a * (s - q))[m].sum() for m, q in ((aft, case.salt.astern), (~aft & ~fore, case.salt.chamber), (fore, case.salt.ahead))])
+        near = abs(c[:, 1] - case.offset) < 1.6 * case.cell_y
+        for store, value in ((salts, s), (water, a)):
+            store.append(griddata(np.column_stack([at[near], c[near, 2]]) / [case.cell, case.cell_z], value[near], (X / case.cell, Z / case.cell_z), 'nearest').astype(np.float32))
+        outside = (x < at.min()) | (x > at.max()); water[-1][outside] = 0
+    out = dict(times=np.array(times) - case.startup, x=x, z=z, salt=np.array(salts), water=np.array(water), excess=np.array(excess))
+    np.savez_compressed(cache, **out)
+    return out
+
+
+def salt_history(case, folder):
+    """Salt that has reached the fresher pool since the start, kg, and what an ideal exchange would give."""
+    d, q, k = salt_slices(case, folder), case.salt, case.lock
+    fresh = 0 if q.astern <= q.ahead else 2
+    return dict(time=d['times'], passed=d['excess'][:, fresh] - d['excess'][0, fresh], chamber=d['excess'][:, 1] - d['excess'][0, 1],
+                side=('astern', '', 'ahead')[fresh], full=abs(q.ahead - q.astern) * k.length * k.width * -k.floor)
 
 
 def rise_history(folder):
@@ -1199,7 +1276,7 @@ def report(folder):
         stress[name] = float(np.percentile(t[wet], 99))
     out = dict(speed=case.speed, theory={k: bool(v) if isinstance(v, (bool, np.bool_)) else float(v) for k, v in case.theory().items()},
                fall_at_bank=before - float(z[beside].min()), level_before=before, below_still_level=-float(z[beside].min()),
-               sinkage=log[-1]['sinkage'], trim_degrees=math.degrees(log[-1]['trim']),
+               sinkage=log[-1]['sinkage'] + log[-1]['step'][0], trim_degrees=math.degrees(log[-1]['trim'] + log[-1]['step'][1]),   # with the last correction
                stress_99th_percentile=stress, drag=log[-1]['drag'], balanced=log[-1]['balanced'], notes=warnings(case))
     (folder / 'report.json').write_text(json.dumps(out, indent=1) + '\n')
     return out
@@ -1242,7 +1319,7 @@ def plot_results(folder, figure):
         return plot_evolution(folder, case, figure)
     here = folder / ('passage' if case.lock else 'sediment')
     sediment = bed_change(case, here) if case.sediment else None
-    axes = np.atleast_1d(figure.subplots(1 + 2 * bool(sediment) + bool(case.lock), 1)).tolist()
+    axes = np.atleast_1d(figure.subplots(1 + 2 * bool(sediment) + bool(case.lock) + 2 * bool(case.salt), 1)).tolist()
     blue, orange, grey, dark = '#1f6fb2', '#d9691e', '#8b979d', '#1d2b33'
     if case.lock:
         h = lock_history(here); ax = axes.pop(0); names = ('astern', 'ahead')
@@ -1257,6 +1334,21 @@ def plot_results(folder, figure):
             lines.append(f'Vessel ends {up[-1]:+.2f} m from its starting height, after a rise of up to {up.max():.2f} m.')
         ax.set(title='Water level', ylabel='m', xlabel='Seconds'); ax.legend(frameon=False, fontsize=8)
         lines.append(f"Chamber level ends at {h['chamber'][-1]:.2f} m; largest flow through a gate {max(abs(g['flow']).max() for g in h['gates']) * (1 if case.full else 2):.1f} m³/s.")
+        if case.salt:
+            d, s = salt_slices(case, folder), salt_history(case, folder); q = case.salt
+            ax = axes.pop(0); mesh = ax.pcolormesh(d['x'], d['z'], np.ma.masked_where(d['water'][-1].T < .5, d['salt'][-1].T), cmap='YlGnBu', vmin=0, vmax=max(q.values) or 1, rasterized=True)
+            figure.colorbar(mesh, ax=ax, label='g/kg'); reach = case.lock.length / 2 + 45
+            ax.set(title='Salinity along the lock at the end (height enlarged)', xlabel='m from the chamber centre', ylabel='m', xlim=(max(d['x'][0], -reach), min(d['x'][-1], reach)))
+            for g in case.lock.gates:
+                ax.axvline(float(g.line(0., case.lock.width / 2)), color=orange, lw=1.5)
+            ax = axes.pop(0); ax.plot(s['time'], s['passed'] / 1000, color=dark, label=f"Fresher side ({s['side']})"); ax.plot(s['time'], s['chamber'] / 1000, color=blue, ls='--', label='Chamber')
+            ax.set(title='Salt gained since the start', xlabel='Seconds', ylabel='tonnes'); ax.legend(frameon=False, fontsize=8)
+            gained = s['passed'][-1]
+            lines.append(f"Salt reaching the fresher side: {gained / 1000:.1f} t in this run, {gained / max(s['full'], 1e-9):.0%} of swapping one whole chamber.")
+            if s['passed'][-1] - np.interp(s['time'][-1] * .9, s['time'], s['passed']) > .03 * abs(gained) + 1:
+                lines.append('Salt was still passing at the end, so run longer for a full total.')
+            if q.lockages:
+                lines.append(f'At {q.lockages:g} like this a day: {q.lockages * gained / 86400:.2f} kg/s on average.')
     else:
         log = json.loads((folder / 'attitudes.json').read_text()); info = report(folder)
         x, z = level_along(np.asarray(water_surface(folder / f'attitude{len(log) - 1}').points), top_width(case) / 2 - 1.5, max(1., 1.6 * case.cell_y))

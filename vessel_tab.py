@@ -36,6 +36,8 @@ RESHAPE = [('years', 'Years to cover', 0, 0, 1000, 2, '0 keeps the channel shape
            ('bank_strength', 'Bank strength, undrained (kPa)', 5, .1, 500, 2, 'Weak marsh soils are often only a few kPa', 1e3), ('bank_weight', 'Wet density of the bank (kg/m³)', 1500, 1001, 2600, 0, '', 1),
            ('bank_top', 'Bank height above water (m)', .5, .01, 20, 2, '', 1), ('overhang', 'Undercut that stands before falling (m)', .3, 0, 10, 2, '', 1),
            ('debris', 'Share of fallen soil left at the toe', .5, 0, 1, 2, '', 1)]
+SALT = [('astern', 'Astern of the lock (g/kg)', 0, 0, 45, 2, 'Fresh water is 0 and the open sea about 35'), ('chamber', 'In the chamber at the start (g/kg)', 0, 0, 45, 2, ''),
+        ('ahead', 'Ahead of the lock (g/kg)', 20, 0, 45, 2, ''), ('lockages', 'Lockages like this per day', 10, 0, 500, 1, 'Only scales the daily average')]
 PROPELLER = [('radius', 'Propeller radius (m)', .9, .1, 5, 2, ''), ('depth', 'Shaft depth below still water (m)', 1.6, .1, 20, 2, ''),
              ('spacing', 'Distance between two shafts (m)', 0, 0, 30, 2, '0 for a single propeller'),
              ('thrust', 'Thrust per propeller (kN)', 0, 0, 5000, 1, '0 makes thrust follow the hull drag')]
@@ -61,7 +63,7 @@ MESH = [('cell', 'Cell length (m)', 1.5, .02, 50, 3, ''), ('cell_y', 'Cell width
 KINDS = [('Sector', 'sector'), ('Miter', 'miter'), ('Sliding', 'slide'), ('Lift', 'lift')]
 HULLS = [('Barge', 'barge'), ('Pushed tow', 'tow'), ('Workboat', 'workboat'), ('No vessel (lock only)', 'none')]
 EXAMPLES = [('Barge in a canal', 'barge.json'), ('Workboat, sloping banks', 'workboat.json'), ('Workboat through a lock', 'lock-passage.json'),
-            ('Full lockage: enter, rise, leave', 'lock-full-cycle.json'), ('Lock filling', 'lock-filling.json'), ('Lock filling with sediment', 'lock-sediment.json'), ('Barge eroding a canal', 'barge-sediment.json'), ('Canal reshaped over years', 'barge-reshaping.json')]
+            ('Full lockage: enter, rise, leave', 'lock-full-cycle.json'), ('Saltwater through a lock', 'lock-salt.json'), ('Lock filling', 'lock-filling.json'), ('Lock filling with sediment', 'lock-sediment.json'), ('Barge eroding a canal', 'barge-sediment.json'), ('Canal reshaped over years', 'barge-reshaping.json')]
 
 
 def timetable(start, moves):
@@ -313,6 +315,9 @@ class VesselTab(QWidget):
         self._group(body, 'Chamber', LOCK, self.lock)
         self._group(body, 'Starting water levels, above still water', [(k, label, 0, -20, 20, 2, 'Levels must be equal for a moving vessel') for k, label in
                     (('astern', 'Astern of the lock (m)'), ('chamber', 'In the chamber (m)'), ('ahead', 'Ahead of the lock (m)'))], self.levels)
+        self.use_salt = QCheckBox('Include saltwater intrusion'); body.addWidget(self.use_salt); self.salt = {}
+        self._group(body, 'Salinity', SALT, self.salt); self.salt_group = body.itemAt(body.count() - 1).widget()
+        self.use_salt.toggled.connect(self._toggle); self.use_salt.toggled.connect(self.changed)
         self.gates = [GateEditor('Gate astern (the vessel enters here)', -1), GateEditor('Gate ahead', 1)]
         for gate in self.gates:
             gate.changed.connect(self.changed); body.addWidget(gate)
@@ -347,7 +352,7 @@ class VesselTab(QWidget):
         for box in self.hull.values():
             box.setEnabled(vessel)
         self.use_prop.setEnabled(vessel); self.prop_group.setVisible(vessel and self.use_prop.isChecked())
-        self.lock_body.setVisible(self.use_lock.isChecked()); self.sediment_body.setVisible(self.use_sediment.isChecked())
+        self.salt_group.setVisible(self.use_salt.isChecked()); self.lock_body.setVisible(self.use_lock.isChecked()); self.sediment_body.setVisible(self.use_sediment.isChecked())
         self.plain['current'].setEnabled(not self.use_lock.isChecked()); self.balance.setEnabled(vessel and not self.use_lock.isChecked())
 
     # ------------------------------------------------------------ settings
@@ -363,7 +368,7 @@ class VesselTab(QWidget):
                     side_slope=p['side_slope'].value() if self.shape.currentText() == 'Trapezoid' else 0., roughness=p['roughness'].value(),
                     hull=hull, offset=p['offset'].value(), full=bool(p['offset'].value()) or self.extras.get('full', False),
                     cell=p['cell'].value(), cell_y=p['cell_y'].value(), cell_z=p['cell_z'].value(), settle=p['settle'].value(),
-                    attitudes=5 if self.balance.isChecked() else 1, processors=self.cores.value(), propeller=None, lock=None, sediment=None, domain=())
+                    attitudes=5 if self.balance.isChecked() else 1, processors=self.cores.value(), propeller=None, lock=None, sediment=None, salt=None, domain=())
         if self.shape.currentText() == 'Surveyed':
             points = self.survey.read()
             case.update(self.loaded_shape[1] if points == self.loaded_shape[0] else vc.survey(points))
@@ -380,12 +385,14 @@ class VesselTab(QWidget):
             if case['speed'] == 0:
                 q['centre'] = 0.
             case['lock'] = dict(q, levels=tuple(self.levels[k].value() for k in ('astern', 'chamber', 'ahead')), gates=[g.gate(q['length']) for g in self.gates])
+        if lock and self.use_salt.isChecked():
+            case['salt'] = dict(self.salt_extras, **{k: b.value() for k, b in self.salt.items()})
         if self.use_sediment.isChecked():
             case['sediment'] = {f[0]: float(f'{self.sediment[f[0]].value() * f[7]:.10g}') for f in SEDIMENT + SUPPLY + BED + RESHAPE}
             case['sediment'].update(rolling=self.rolling.isChecked(), steps=int(self.sediment['steps'].value()), years=0. if lock else self.sediment['years'].value())
         return case
 
-    extras, loaded_shape = {}, (None, None)
+    extras, loaded_shape, salt_extras = {}, (None, None), {}
 
     def case(self):
         return vc.from_dict(json.loads(json.dumps(self.settings())))
@@ -394,7 +401,7 @@ class VesselTab(QWidget):
         """Fill the page from a case. Settings this page does not show are kept."""
         self.loading = True
         shown = {'speed', 'current', 'width', 'depth', 'side_slope', 'roughness', 'hull', 'offset', 'cell', 'cell_y', 'cell_z', 'settle',
-                 'attitudes', 'processors', 'propeller', 'lock', 'sediment', 'domain', 'speeds', 'rise', 'bed_shape', 'bank_shape'}
+                 'attitudes', 'processors', 'propeller', 'lock', 'sediment', 'domain', 'speeds', 'rise', 'bed_shape', 'bank_shape', 'salt'}
         self.extras = {k: v for k, v in asdict(case).items() if k not in shown}
         for key in ('speed', 'current', 'width', 'depth', 'roughness', 'offset', 'cell', 'cell_y', 'cell_z', 'settle'):
             self.plain[key].setValue(getattr(case, key))
@@ -424,6 +431,11 @@ class VesselTab(QWidget):
                 self.levels[key].setValue(value)
             for editor, gate in zip(self.gates, case.lock.gates):
                 editor.show_gate(gate)
+        self.use_salt.setChecked(bool(case.salt))
+        if case.salt:
+            self.salt_extras = dict(contraction=case.salt.contraction)
+            for key, box in self.salt.items():
+                box.setValue(getattr(case.salt, key))
         self.use_sediment.setChecked(bool(case.sediment))
         if case.sediment:
             self.rolling.setChecked(case.sediment.rolling)
@@ -556,7 +568,7 @@ class VesselTab(QWidget):
         case = vc.load(folder / 'case.json')
         if case.lock and not case.lock.frames:
             QMessageBox.warning(self, 'Vessel and lock', 'Set how often to save the flow on the Lock page, then run again.'); return
-        script = 'visualize_lock.py' if case.lock else 'visualize_vessel.py'
+        script = 'visualize_salt.py' if case.salt else 'visualize_lock.py' if case.lock else 'visualize_vessel.py'
         self.command_requested.emit([sys.executable, str(ROOT / script), RESULTS, '--output', str(folder.resolve() / 'movie.mp4')], 'vessel_movie')
 
     def show_results(self):

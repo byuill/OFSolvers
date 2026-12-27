@@ -237,7 +237,12 @@ Foam::scalar Foam::fv::vesselLock::distance(const point& p, vector& U) const
     scalar d = max
     (
         max(alongside, p.z() - top_),
-        min(0.5*width_ - mag(p.y()), p.z() - floor_)
+        // A floor at the bed is the bed itself: blending it would lift it a cell
+        min
+        (
+            0.5*width_ - mag(p.y()),
+            floor_ > bed_ + 1e-3 ? p.z() - floor_ : GREAT
+        )
     );
     for (const gate& g : gates_)
     {

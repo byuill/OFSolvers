@@ -54,10 +54,10 @@ Choose **Vessels, locks and bed** in the sidebar, load an example, then change i
 
 | Page | What you set |
 | --- | --- |
-| Channel | Trapezoid or rectangle, width, depth, bank slope, roughness |
-| Vessel | Hull type and size, speed, current, sailing line, sinkage and trim, propellers |
-| Lock and gates | Chamber size, starting water levels, gate type, and when and how fast each gate moves |
-| Sediment and bed | Sediment, supply from the open ends, bed and bank erosion, deposit density |
+| Channel | Trapezoid, rectangle or surveyed section; width, depth, bank slope, roughness |
+| Vessel | Hull type and size, speed, current, sailing line, sinkage and trim, propellers, stopping and rising in a lock |
+| Lock and gates | Chamber size, starting water levels, saltwater intrusion, gate type, and when and how fast each gate moves |
+| Sediment and bed | Sediment, supply from the open ends, bed and bank erosion, rolling sand, reshaping over years, bank strength |
 | Mesh and run | Cell sizes, model length, processor cores |
 
 The preview shows the canal from above and in section. With a lock, move the time slider to see

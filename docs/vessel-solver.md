@@ -31,6 +31,7 @@ python visualize_vessel.py barge --output barge.mp4
 | `lock-passage.json` | Boat enters, gates close behind it and open ahead |
 | `barge-sediment.json` | Barge passage with bed and bank erosion and shoaling |
 | `barge-reshaping.json` | Canal section changing over ten years |
+| `lock-salt.json` | Salt water passing a lock, one gate at a time |
 | `lock-sediment.json` | Muddy water filling a chamber |
 
 ## What it models
@@ -99,6 +100,29 @@ Add `"rise": true` to let the vessel rise, sink and trim with the water.
 - `lock.dat` gives −(bed depth) for a gate outside the mesh. Water beside the vessel is left out of
   its chamber average.
 
+## Saltwater intrusion
+
+Add `salt` to a lock case to follow salt water passing through it:
+
+```json
+"salt": {"astern": 2, "chamber": 2, "ahead": 22, "lockages": 15}
+```
+
+Salinities are in g/kg at the start of the run, and the two pools keep theirs. `lockages` per day only
+scales the daily average. Salt water is heavier, so it slides under fresh water when a gate opens, and
+layering damps the mixing. It works with different water levels, a vessel passing or rising, and sediment.
+
+`python visualize_salt.py FOLDER` makes a movie of the slice along the lock. Set `frames`, because
+totals come from the saved flow.
+
+**Salt limits**
+
+- One run is one lockage. Run until the salt stops passing, or the total is too low.
+- The pools are endless and do not freshen or salt up over the day.
+- Bubble curtains, flushing culverts and salt sumps are not included.
+- Temperature is not included, and salt does not make mud clump.
+- Gate gaps and leakage of real gates are not included.
+
 ## Sediment, erosion and shoaling
 
 Add `"sediment": {}` for defaults. **The defaults are placeholders for soft mud, not measurements.**
@@ -123,7 +147,7 @@ settles first and the sediment stage follows.
 
 - One sediment size. Rolling grains (`"rolling": true`, Wong and Parker 2006) are for sand and gravel.
 - Without `years`, the shape is held fixed and yearly figures simply multiply one passage.
-- Salt, mud thickening the water, and consolidation are not included.
+- Mud thickening the water, and consolidation are not included.
 - The chamber floor must sit at the channel bed.
 
 ## Reshaping the channel over years

@@ -1,3 +1,5 @@
+vesselSalt.C
+vesselPoolPressureFvPatchScalarField.C
 vesselRiseMotionSolver.C
 vesselFrame.C
 vesselRisePointPatchVectorField.C

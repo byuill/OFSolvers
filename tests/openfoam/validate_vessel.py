@@ -9,6 +9,7 @@
 4. Sediment: mass is conserved, and a bed that moves past the vessel keeps an exact ledger.
 5. Lock: every gate type holds back half a metre of water, and passes it once open.
 6. Rising: a moored vessel follows the water level as its chamber fills.
+7. Salt: a wedge runs at the known speed and salt is conserved.
 """
 import re
 import sys
@@ -118,6 +119,20 @@ def main():
     late = t > 25
     passed.append(check('vessel rises', abs(up - level)[late].mean() < .06 and abs(up[-1] - .36) < .04,
                         f'ends {up[-1]:.3f} m up for a 0.36 m lift; follows the chamber within {abs(up - level)[late].mean():.3f} m on average'))
+    # Salt water slides under fresh at about half sqrt(g' h), and none is lost.
+    gates = v.Gate(-20., kind='lift', thickness=1.6), v.Gate(0., kind='lift', thickness=1.6, opening=((0., 0.), (1., 0.), (4., 1.)))
+    lock = v.Lock(length=40, width=8, floor=-3., top=1., gates=gates, duration=40., frames=5.)
+    case = v.Case(speed=0., width=14, depth=3, cell=.8, cell_y=1., cell_z=.12, domain=(-45., 45.), lock=lock, salt=v.Salt(ahead=25.),
+                  hull=v.Hull(kind='none', draft=1.5, freeboard=1.))
+    folder = work / 'salt'; folder.mkdir(exist_ok=True); (folder / 'salt.npz').unlink(missing_ok=True)
+    v.solve(case, v.build(case, folder / 'passage'), case.duration)
+    d = v.salt_slices(case, folder); low = d['salt'][:, :, np.argmin(abs(d['z'] + 2.8))]
+    nose = np.array([d['x'][row > 5].min() for row in low]); use = (d['times'] >= 10) & (nose > -17)
+    speed = -np.polyfit(d['times'][use], nose[use], 1)[0] / (v.G * case.salt.contraction * 25 * 3) ** .5
+    passed.append(check('salt wedge', .36 < speed < .5, f"front at {speed:.2f} sqrt(g'h); ideal 0.50"))
+    b = np.loadtxt(next((folder / 'passage/postProcessing/salt').glob('*/salt.dat')))
+    passed.append(check('salt budget', abs((b[-1, 1] - b[0, 1]) - (b[-1, 2] - b[0, 2])) < 1e-3 * b[0, 1] and b[:, 4].max() < 25.5,
+                        f'{b[-1, 1] - b[0, 1] - b[-1, 2] + b[0, 2]:+.1f} kg unaccounted for in {b[0, 1]:.0f} kg; highest salinity {b[:, 4].max():.2f}'))
     sys.exit(0 if all(passed) else 1)
 
 
