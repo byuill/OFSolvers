@@ -1,0 +1,31 @@
+{
+ "speed": 2.2,
+ "width": 45,
+ "depth": 4,
+ "cell": 1.5,
+ "cell_y": 0.7,
+ "cell_z": 0.1,
+ "attitudes": 5,
+ "hull": {
+  "kind": "barge"
+ },
+ "side_slope": 2.5,
+ "tide": {
+  "constituents": [
+   [
+    0.27,
+    24.84,
+    0
+   ],
+   [
+    0.1,
+    12.42,
+    3
+   ]
+  ],
+  "distance": 8000,
+  "beyond": 20000,
+  "storage": 4,
+  "stages": 4
+ }
+}

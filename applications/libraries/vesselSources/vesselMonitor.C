@@ -40,7 +40,14 @@ Foam::fv::vesselMonitor::vesselMonitor
         ),
         mesh,
         dimensionedVector(dimPressure, Zero)
-    )
+    ),
+    window_(0),
+    earliest_(0),
+    tolerance_(0),
+    sum_(0),
+    lasted_(0),
+    before_(mesh.time().value()),
+    windows_(3)
 {
     read(dict);
     fieldNames_.setSize(1, "U");
@@ -67,7 +74,42 @@ bool Foam::fv::vesselMonitor::read(const dictionary& dict)
     coeffs_.readEntry("wallPatches", wallPatches_);
     centre_ = coeffs_.getOrDefault<point>("centre", Zero);
     interval_ = coeffs_.getOrDefault<label>("interval", 5);
+    if (coeffs_.found("settle"))
+    {
+        const dictionary& s = coeffs_.subDict("settle");
+        s.readEntry("window", window_);
+        s.readEntry("tolerance", tolerance_);
+        earliest_ = s.getOrDefault<scalar>("earliest", 0);
+        windows_ = max(s.getOrDefault<label>("windows", 3), label(2));
+    }
     return true;
+}
+
+void Foam::fv::vesselMonitor::watch(const scalar lift)
+{
+    const scalar now = mesh_.time().value();
+    sum_ += lift*(now - before_);
+    lasted_ += now - before_;
+    before_ = now;
+    if (lasted_ < window_) return;
+
+    means_.append(sum_/lasted_);
+    sum_ = lasted_ = 0;
+    if (now < earliest_ || means_.size() < windows_) return;
+
+    scalar low = GREAT, high = -GREAT;
+    for (label i = means_.size() - windows_; i < means_.size(); ++i)
+    {
+        low = min(low, means_[i]);
+        high = max(high, means_[i]);
+    }
+    if (high - low < tolerance_)
+    {
+        Info<< name_ << ": lift is steady within " << high - low
+            << " N; stopping at the next step" << endl;
+        const_cast<Time&>(mesh_.time()).stopAt(Time::saWriteNow);
+        window_ = 0;
+    }
 }
 
 void Foam::fv::vesselMonitor::addSup
@@ -99,6 +141,7 @@ void Foam::fv::vesselMonitor::addSup
             }
             os << endl;
         }
+        if (window_ > 0) watch(f.pressure.z() + f.shear.z());
     }
 
     if (mesh_.time().writeTime())

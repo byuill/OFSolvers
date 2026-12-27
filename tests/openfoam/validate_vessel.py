@@ -10,6 +10,8 @@
 5. Lock: every gate type holds back half a metre of water, and passes it once open.
 6. Rising: a moored vessel follows the water level as its chamber fills.
 7. Salt: a wedge runs at the known speed and salt is conserved.
+8. Tide: water starts at rest at a level between mesh lines, then follows a change made at the open end.
+9. Steady stop: a towed barge's run ends early, with water fractions in bounds.
 """
 import re
 import sys
@@ -36,11 +38,11 @@ def history(folder):
 def main():
     work = Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp())
     hull = v.Hull(length=20, beam=6, draft=1.6, freeboard=1.)
-    base = v.Case(speed=.3, width=24, depth=3, hull=hull, cell=1., cell_y=.6, cell_z=.12, ahead=1., astern=1.2, iterations=80)
+    base = v.Case(speed=.3, width=24, depth=3, hull=hull, cell=1., cell_y=.6, cell_z=.12, ahead=1., astern=1.2)
     passed = []
 
     folder = v.build(base, work / 'float')
-    v.solve(base, folder, 10)
+    v.solve(base, folder, 30, whole=True)
     meshed = v.read_stl(folder / 'hull-meshed.stl')
     if v.signed_volume(meshed) < 0:
         meshed = meshed[:, ::-1]
@@ -48,9 +50,9 @@ def main():
     passed.append(check('flotation', abs(lift / still - 1) < .01, f'lift / displaced water = {lift / still:.4f}'))
 
     thrust = 4000.
-    case = replace(base, speed=1., full=True, cell=.8, iterations=150, propeller=v.Propeller(radius=.8, depth=1.3, position=-1.5, thrust=thrust))
+    case = replace(base, speed=1., full=True, cell=.8, propeller=v.Propeller(radius=.8, depth=1.3, position=-1.5, thrust=thrust))
     folder = v.build(case, work / 'propeller')
-    v.solve(case, folder, 5)
+    v.solve(case, folder, 25, whole=True)
     mesh = v.solution(folder)['internalMesh']
     c, u = mesh.cell_centers().points, np.asarray(mesh.cell_data['U'])
     x0 = -hull.length / 2 - 1.5
@@ -77,15 +79,15 @@ def main():
         if not damped:
             f = folder / 'system/fvOptions'
             f.write_text(re.sub(r'waveDamping.*\n', '', f.read_text()))
-        v.solve(replace(case, step=.004), folder, 45, startup=False)
+        v.solve(replace(case, step=.004), folder, 45, whole=True)
         h = history(folder); h = h[h[:, 0] > 30]
         late[damped] = float(np.ptp(h[:, 1] + h[:, 4]))
     passed.append(check('absorbing ends', late[True] < .35 * late[False], f'late surge force {late[True]:.0f} N, without them {late[False]:.0f} N'))
     # Open ends, erodible bed and moving bed together; the ledger must account for every kilogram.
     q = v.Sediment(initial=.1, ahead=.2, bed_stress=.05, bank_stress=.05, bed_rate=1e-3, bank_rate=1e-3, grain=5e-5, rolling=True)
-    case = replace(base, speed=1., side_slope=1.5, iterations=80, sediment=q)
+    case = replace(base, speed=1., side_slope=1.5, sediment=q)
     folder = v.build(case, work / 'sediment')
-    v.solve(case, folder, 20, solver='sedimentInterFoam')
+    v.solve(case, folder, 20, solver='sedimentInterFoam', whole=True)
     log = (folder / 'log.sedimentInterFoam').read_text()
     budget = np.array([[float(n) for n in m] for m in re.findall(r'suspended=(\S+) bed=(\S+) externalOut=(\S+) residual=(\S+) kg', log)])
     change = v.bed_change(case, folder)
@@ -133,6 +135,22 @@ def main():
     b = np.loadtxt(next((folder / 'passage/postProcessing/salt').glob('*/salt.dat')))
     passed.append(check('salt budget', abs((b[-1, 1] - b[0, 1]) - (b[-1, 2] - b[0, 2])) < 1e-3 * b[0, 1] and b[:, 4].max() < 25.5,
                         f'{b[-1, 1] - b[0, 1] - b[-1, 2] + b[0, 2]:+.1f} kg unaccounted for in {b[0, 1]:.0f} kg; highest salinity {b[:, 4].max():.2f}'))
+    # The end ahead rises 0.15 m after a quiet spell; the open chamber must follow, the shut pool astern must not.
+    gates = v.Gate(-15., kind='lift', thickness=1.6), v.Gate(15., kind='lift', thickness=1.6, opening=((0., 1.),))
+    lock = v.Lock(length=30, width=10, floor=-3., top=1.5, gates=gates, levels=(0., .2, .2), duration=90.)
+    case = v.Case(speed=0., width=18, depth=3, cell=.8, cell_y=.6, cell_z=.12, domain=(-40., 40.), lock=lock,
+                  tide_ahead=((0., 0.), (20., 0.), (50., .15)), hull=v.Hull(kind='none', draft=1.5, freeboard=1.))
+    folder = v.build(case, work / 'tide'); v.solve(case, folder, case.duration)
+    h = v.lock_history(folder); quiet, late = h['time'] < 19, h['time'] > 75
+    still, rise, astern = np.ptp(h['chamber'][quiet]), h['chamber'][late].mean() - h['chamber'][quiet].mean(), h['gates'][0]['astern']
+    passed.append(check('level between mesh lines', still < .02 and abs(h['chamber'][quiet].mean() - .2) < .03, f"chamber at {h['chamber'][quiet].mean():.3f} m for 0.2, moving {100 * still:.1f} cm"))
+    passed.append(check('tide at an open end', abs(rise - .15) < .03 and abs(astern[late].mean() - astern[quiet].mean()) < .03, f'chamber follows {rise:.3f} m of a 0.15 m rise; behind the shut gate {astern[late].mean() - astern[quiet].mean():+.3f} m'))
+
+    case = replace(base, speed=1.5, settle=120.)
+    folder = v.build(case, work / 'steady'); v.solve(case, folder, case.duration)
+    log = (folder / 'log.interFoam').read_text()
+    ended = v.forces(folder)[-1, 0]; water = [abs(float(q)) for q in re.findall(r'Max\(alpha.water\) = (\S+)', log)[-200:]]
+    passed.append(check('steady stop', 'lift is steady' in log and ended < case.duration and max(water) < 1.05, f'stopped at {ended:.0f} of {case.duration} s; largest water fraction {max(water):.3f}'))
     sys.exit(0 if all(passed) else 1)
 
 

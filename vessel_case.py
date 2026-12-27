@@ -12,12 +12,13 @@ attitude at a time, rather than by letting the hull bounce freely.
 Axes: x forward from midships, y to port from the centreline, z up from the still water level.
 """
 import argparse, json, math, os, re, shutil, subprocess
-from dataclasses import asdict, dataclass, field as default, replace
+from dataclasses import asdict, dataclass, field as default, fields, replace
 from pathlib import Path
 
 import numpy as np
 
 import bank_erosion
+import tide as tides
 from riprap_case import field, foam, write
 from rock_models import mass_properties, read_stl, stl
 
@@ -187,11 +188,10 @@ class Case:
     cell_z: float = .1               # at the water surface
     layers_below: int = 3            # fewest cells under the keel
     roughness: float = .002          # bed and bank roughness height, m
-    iterations: int = 500            # quick start-up with a local time step
-    settle: float = 0.               # then real time, s; 0 = two crossings by a long wave
+    settle: float = 0.               # longest run, s, 0 = two crossings by a long wave; stops sooner once the hull forces hold still
     attitudes: int = 5               # sinkage and trim corrections
     courant: float = 30.             # real-time stage; only stray air cells get near this, see step
-    step: float = .08                # largest real time step, as cells travelled at vessel speed
+    step: float = 0.                 # largest time step, as cells travelled at vessel speed; 0 = .15, or .08 with a lock
     air_speed: float = 6.            # limit on spurious air jets, times the vessel speed
     processors: int = 2
     lock: object = None              # a Lock inside the domain
@@ -199,6 +199,9 @@ class Case:
     bed_shape: tuple = ()            # (y, rise of the bed) from the plain section, both sides alike, m
     bank_shape: tuple = ()           # (z, retreat of the bank) from the plain section, m
     salt: object = None              # a Salt, with a lock
+    tide: object = None              # a tide.Tide: run at several stages of the tidal day
+    tide_ahead: tuple = ()           # (seconds, change of water level, m) at that end during the run
+    tide_astern: tuple = ()
     domain: tuple = ()               # (aft x, forward x) of the mesh, even cells throughout; needed with a lock
 
     def __post_init__(self):
@@ -218,6 +221,7 @@ class Case:
                 a = self.lock.length / 2 + self.lock.wall
                 require(self.domain[0] < self.lock.centre - a and self.lock.centre + a < self.domain[1], 'The domain must extend beyond the lock')
         require(not (self.sediment and self.sediment.years) or not (self.lock or self.current < 0 and self.ground_speed <= 0), 'Reshaping works without a lock')
+        require(not (self.tide and self.sediment and self.sediment.years), 'Reshaping over years does not work with a tide yet; use the erosion averaged over the tide')
         for shape in (self.bed_shape, self.bank_shape):
             require([q for q, _ in shape] == sorted({q for q, _ in shape}), 'Shape points must be in rising order')
         if self.bed_shape and self.hull.kind != 'none':
@@ -253,11 +257,6 @@ class Case:
         return self.width / 2 - self.side_slope * self.depth
 
     @property
-    def pools(self):
-        """Ends held at a water level instead of a steady stream."""
-        return bool(self.lock) and (self.speed == 0 or bool(self.speeds) or bool(self.salt) or not self.lock.level)
-
-    @property
     def top_speed(self):
         return max([self.speed] + [v for _, v in self.speeds])
 
@@ -277,9 +276,8 @@ class Case:
         return self.speed + self.current
 
     @property
-    def startup(self):
-        """Pseudo-time iterations before the clock starts. None with a lock: they set the chamber sloshing."""
-        return 0 if self.lock else self.iterations
+    def time_step(self):
+        return (self.step or (.08 if self.lock else .15)) * self.cell / max(self.top_speed, .5)
 
     @property
     def celerity(self):
@@ -308,7 +306,7 @@ def load(path):
 
 
 def from_dict(data):
-    data = dict(data)
+    data = dict(data); data.pop('iterations', None)                 # a start-up stage in older files
     data['hull'] = Hull(**data.get('hull', {}))
     if data.get('lock') is not None:
         k = dict(data['lock']); k['gates'] = tuple(Gate(**{**g, 'opening': tuple(map(tuple, g.get('opening', ((0, 0),))))}) for g in k.get('gates', ()))
@@ -317,8 +315,14 @@ def from_dict(data):
         data['sediment'] = Sediment(**data['sediment'])
     if data.get('salt') is not None:
         data['salt'] = Salt(**data['salt'])
-    for name in ('bed_shape', 'bank_shape'):
+    for name in ('bed_shape', 'bank_shape', 'tide_ahead', 'tide_astern'):
         data[name] = tuple(map(tuple, data.get(name, ())))
+    if data.get('tide') is not None:
+        q = dict(data['tide'])
+        for name in ('constituents', 'record'):
+            if name in q:
+                q[name] = tuple(map(tuple, q[name]))
+        data['tide'] = tides.Tide(**q)
     data['speeds'] = tuple(map(tuple, data.get('speeds', ())))
     data['domain'] = tuple(data.get('domain', ()))
     if data.get('propeller') is not None:
@@ -460,7 +464,7 @@ def layout(case):
     else:
         y = [(fine, n_in, 1., 0)] + y
 
-    swing = max(map(abs, case.lock.levels)) + 3 * case.cell_z if case.lock else 0
+    swing = max(map(abs, case.lock.levels)) + max([abs(z) for _, z in case.tide_ahead + case.tide_astern], default=0) + 3 * case.cell_z if case.lock else 0
     band = min(max(6 * case.cell_z, .15 * h.draft, swing), max(.6 * h.draft, swing))   # even cells either side of the still level
     gap = case.depth - h.draft
     under = max(case.layers_below + 1, round(gap / (2.5 * case.cell_z)))
@@ -566,17 +570,23 @@ def still_water(case):
     """Starting water level, and pressure to match, in each pool."""
     big, rows = 1e4, []
 
+    dz = layout(case)['surface_cell']
+
     def fill(x0, x1, y0, y1, level, salinity=0.):
         box = f'({x0:.6g} {y0:.6g} {{}}) ({x1:.6g} {y1:.6g} {{}})'
-        for low, high, alpha in ((-big, level, 1), (level, big, 0)):
-            values = f'fieldValues ( volScalarFieldValue alpha.water {alpha} volScalarFieldValue p_rgh {RHO * G * level * alpha:.8g}{f" volScalarFieldValue salt {salinity * alpha:.6g}" if case.salt else ""} );'
+        row = math.floor(level / dz + 1e-3) * dz; share = (level - row) / dz
+        pieces = [(-big, row, 1, level), (row, big, 0, 0.)]
+        if share > 1e-3:                                            # a partly filled row, with the pressure that keeps it at rest
+            pieces = [(-big, row, 1, level), (row, row + dz, share, row + dz), (row + dz, big, 0, 0.)]
+        for low, high, alpha, head in pieces:
+            values = f'fieldValues ( volScalarFieldValue alpha.water {alpha:.6g} volScalarFieldValue p_rgh {(RHO - 1) * G * head * alpha:.8g}{f" volScalarFieldValue salt {salinity * alpha:.6g}" if case.salt else ""} );'
             for kind in ('boxToCell', 'boxToFace'):
                 rows.append(f'    {kind} {{ box {box.format(f"{low:.6g}", f"{high:.6g}")}; {values} }}')
-    k, dz = case.lock, layout(case)['surface_cell']
+    k = case.lock
     if not k or (k.level and not case.salt):
         fill(-big, big, -big, big, 0.)
     else:
-        levels = [round(q / dz) * dz for q in k.levels]             # on cell faces, or the pools start by sloshing
+        levels = k.levels
         salts = case.salt.values if case.salt else (0., 0., 0.)
         fill(-big, big, -big, big, levels[0], salts[0])
         edges = np.arange(-math.ceil(k.width / 2 / case.cell_y) - 1, math.ceil(k.width / 2 / case.cell_y) + 1) * case.cell_y
@@ -588,26 +598,45 @@ def still_water(case):
     return foam('setFieldsDict', 'defaultFieldValues ( volScalarFieldValue alpha.water 0 );\nregions\n(\n' + '\n'.join(rows) + '\n);')
 
 
+def pool_ends(case):
+    """Water level, its change over time and salinity at each end."""
+    k, out = case.lock, {}
+    for i, name in ((2, 'inlet'), (0, 'outlet')):                   # ahead and astern
+        level = k.levels[i] if k else 0.
+        change = case.tide_ahead if i == 2 else case.tide_astern
+        out[name] = f'level {level:.8g};' + (f" changes ({' '.join(f'({t:g} {v:.6g})' for t, v in change)});" if change else '')
+        if case.salt:
+            out[name] += f' salinity {case.salt.values[i]}; contraction {case.salt.contraction};'
+        out[name] = out[name].rstrip(';')
+    return out
+
+
+def settled(case):
+    """When a towed vessel's lift counts as steady, for the monitor."""
+    v, f = hull_surface(case.hull)
+    share, whole = 1 if case.full else .5, case.duration
+    return f' settle {{ window {.1 * whole:.6g}; windows 3; earliest {.5 * whole:.6g}; tolerance {share * .001 * case.hull.draft * stiffness(v[f])[0]:.6g}; }}'
+
+
 def options(case, sinkage):
     lay = layout(case)
     x0, x1 = lay['x'][:2]
     L, V = case.hull.length, case.speed
-    # Long waves cross at the shallow-water speed; three e-foldings each way leave little to reflect.
     aft, fore = .7 * case.astern * L, .6 * case.ahead * L
     celerity, text = case.celerity, ''
     speeds = f"speeds ({' '.join(f'({t:g} {v:g})' for t, v in case.speeds)});" if case.speeds else ''
-    # Level-held ends get just the resistance of an endless canal, so waves leave and slow flow passes.
+    # The ends hold their water level. They get just the resistance of an endless canal, so waves leave and slow flow passes.
     if case.domain:
         aft = fore = .12 * (x1 - x0)
-    for name, start, end, size, speed in (('Astern', x0 + aft, x0, aft, celerity + V), ('Ahead', x1 - fore, x1, fore, celerity)):
+    for name, start, end, size in (('Astern', x0 + aft, x0, aft), ('Ahead', x1 - fore, x1, fore)):
         text += f'''
-waveDamping{name} {{ type vesselWaveDamping; active yes; selectionMode all; start {start:.6g}; end {end:.6g}; rate {(3 * celerity if case.pools else 9 * speed) / size:.6g}; velocity ({-V} 0 0); {speeds} }}'''
+waveDamping{name} {{ type vesselWaveDamping; active yes; selectionMode all; start {start:.6g}; end {end:.6g}; rate {3 * celerity / size:.6g}; velocity ({-V} 0 0); {speeds} }}'''
     if case.salt:
         text += f'''
 salt {{ type vesselSalt; active yes; selectionMode all; contraction {case.salt.contraction}; }}'''
     text += f'''
 airLimit {{ type vesselAirLimit; active yes; selectionMode all; maxSpeed {case.air_speed * max(V, 2):.6g}; }}
-monitor {{ type vesselMonitor; active yes; selectionMode all; hullPatches ({'hull' if case.hull.kind != 'none' else ''}); wallPatches (bed "bank.*"); centre (0 {case.offset} 0); interval 5; }}'''
+monitor {{ type vesselMonitor; active yes; selectionMode all; hullPatches ({'hull' if case.hull.kind != 'none' else ''}); wallPatches (bed "bank.*"); centre (0 {case.offset} 0); interval 5;{'' if case.lock else settled(case)} }}'''
     if speeds:
         text += f'''
 frame {{ type vesselFrame; active yes; selectionMode all; {speeds} }}'''
@@ -617,7 +646,7 @@ frame {{ type vesselFrame; active yes; selectionMode all; {speeds} }}'''
         gates = '\n'.join(f'''        gate{i} {{ type {g.kind}; x {g.x:.6g}; thickness {g.thickness}; facing {g.facing}; opening ({' '.join(f'({t:g} {o:g})' for t, o in g.opening)}); }}'''
                           for i, g in enumerate(k.gates))
         text += f'''
-lock {{ type vesselLock; active yes; selectionMode all; centre {k.centre:.6g}; velocity {-V:g}; {speeds} clockStart {case.startup}; length {k.length}; width {k.width};
+lock {{ type vesselLock; active yes; selectionMode all; centre {k.centre:.6g}; velocity {-V:g}; {speeds} length {k.length}; width {k.width};
     approach {k.wall:.6g}; floor {k.floor}; top {k.top}; smear {.25 * min(case.cell, case.cell_y):.6g};
     {box}
     gates
@@ -645,30 +674,27 @@ def case_files(case, sinkage=0., trim=0.):
     walls = ['bankPort'] + (['bankStarboard'] if case.full else [])
     ground = '"(bed|' + '|'.join(walls) + ')"'
     centre = {} if case.full else {'centre': 'type symmetryPlane;'}
+    ends = pool_ends(case)
     k, w = 1.5 * (.01 * max(V, .3)) ** 2, 0.
     w = math.sqrt(k) / (.09 ** .25 * .07 * case.depth)
     rough = f'type nutkRoughWallFunction; Ks uniform {case.roughness}; Cs uniform 0.5; value uniform 0;'
     keep = 'type inletOutlet; inletValue uniform {0}; value uniform {0};'
     fields = {
         'U': field('U', '[0 1 -1 0 0 0 0]', f'({-V} 0 0)', {**centre,
-            'inlet': f'type fixedValue; value uniform ({-V} 0 0);',
-            'outlet': f'type outletPhaseMeanVelocity; alpha alpha.water; Umean {V}; value uniform ({-V} 0 0);',
+            '"(inlet|outlet)"': 'type pressureInletOutletVelocity; value uniform (0 0 0);',
             'top': 'type pressureInletOutletVelocity; value uniform (0 0 0);',
             ground: f'type translatingWallVelocity; U ({-case.ground_speed} 0 0); value uniform ({-case.ground_speed} 0 0);',
             'hull': 'type noSlip;'}, 'volVectorField'),
         'p_rgh': field('p_rgh', '[1 -1 -2 0 0 0 0]', '0', {**centre,
-            'inlet': 'type fixedFluxPressure; value uniform 0;', 'outlet': 'type zeroGradient;',
+            **{n: f'type vesselPoolPressure; {pool}; value uniform 0;' for n, pool in ends.items()},
             'top': 'type totalPressure; p0 uniform 0; value uniform 0;',
             ground: 'type fixedFluxPressure; value uniform 0;', 'hull': 'type fixedFluxPressure; value uniform 0;'}),
         'alpha.water': field('alpha.water', '[0 0 0 0 0 0 0]', '0', {**centre,
-            'inlet': 'type fixedValue; value uniform 0;',
-            'outlet': 'type variableHeightFlowRate; lowerBound 0; upperBound 1; value uniform 0;',
+            **{n: f'type vesselPoolLevel; {pool}; value uniform 0;' for n, pool in ends.items()},
             'top': keep.format(0), ground: 'type zeroGradient;', 'hull': 'type zeroGradient;'}),
-        'k': field('k', '[0 2 -2 0 0 0 0]', f'{k:.6g}', {**centre, 'inlet': f'type fixedValue; value uniform {k:.6g};',
-            '"(outlet|top)"': keep.format(f'{k:.6g}'), ground: f'type kqRWallFunction; value uniform {k:.6g};',
+        'k': field('k', '[0 2 -2 0 0 0 0]', f'{k:.6g}', {**centre, '"(inlet|outlet|top)"': keep.format(f'{k:.6g}'), ground: f'type kqRWallFunction; value uniform {k:.6g};',
             'hull': f'type kqRWallFunction; value uniform {k:.6g};'}),
-        'omega': field('omega', '[0 0 -1 0 0 0 0]', f'{w:.6g}', {**centre, 'inlet': f'type fixedValue; value uniform {w:.6g};',
-            '"(outlet|top)"': keep.format(f'{w:.6g}'), ground: f'type omegaWallFunction; value uniform {w:.6g};',
+        'omega': field('omega', '[0 0 -1 0 0 0 0]', f'{w:.6g}', {**centre, '"(inlet|outlet|top)"': keep.format(f'{w:.6g}'), ground: f'type omegaWallFunction; value uniform {w:.6g};',
             'hull': f'type omegaWallFunction; value uniform {w:.6g};'}),
         'nut': field('nut', '[0 2 -1 0 0 0 0]', f'{k / w:.6g}', {**centre, '"(inlet|outlet|top)"': 'type calculated; value uniform 0;',
             ground: rough, 'hull': 'type nutkRoughWallFunction; Ks uniform 0.0003; Cs uniform 0.5; value uniform 0;'}),
@@ -678,13 +704,6 @@ def case_files(case, sinkage=0., trim=0.):
         fields['U'] = fields['U'].replace(f'type translatingWallVelocity; U ({-V} 0 0);', f'type uniformFixedValue; uniformValue table ({table});')
     if case.rise:
         fields['U'] = fields['U'].replace('hull { type noSlip; }', 'hull { type movingWallVelocity; value uniform (0 0 0); }')
-    if case.pools:                                                  # pools at each end hold their level
-        pool = 'type pressureInletOutletVelocity; value uniform (0 0 0);'
-        fields['U'] = re.sub(r'(inlet|outlet) \{[^}]*\}', lambda m: f'{m[1]} {{ {pool} }}', fields['U'])
-        fields['p_rgh'] = re.sub(r'(inlet|outlet) \{[^}]*\}', lambda m: f'{m[1]} {{ type fixedValue; value uniform 0; }}', fields['p_rgh'])
-        fields['alpha.water'] = re.sub(r'(inlet|outlet) \{[^}]*\}', lambda m: f'{m[1]} {{ type fixedValue; value uniform 0; }}', fields['alpha.water'])
-        for q, v in (('k', k), ('omega', w)):
-            fields[q] = re.sub(r'(inlet) \{[^}]*\}', f'inlet {{ type inletOutlet; inletValue uniform {v:.6g}; value uniform {v:.6g}; }}', fields[q])
     extra = {}
     if case.rise:
         fields['pointDisplacement'] = field('pointDisplacement', '[0 1 0 0 0 0 0]', '(0 0 0)', {**centre,
@@ -698,19 +717,15 @@ solver vesselRise; vesselRiseCoeffs
     reach ({max(.6 * h.length, 2 * h.beam)} {side:.6g} 0); bottom {-case.depth + max([r for _, r in case.bed_shape], default=0.) :.6g};
 }}''')
     if case.salt:
-        q, dz = case.salt, lay['surface_cell']
-        flat = [round(v / dz) * dz for v in case.lock.levels]
-        ends = {'inlet': (flat[2], q.ahead), 'outlet': (flat[0], q.astern)}
-        for name, (level, salinity) in ends.items():
-            fields['p_rgh'] = re.sub(name + r' \{[^}]*\}', f'{name} {{ type vesselPoolPressure; level {level:.8g}; salinity {salinity}; contraction {q.contraction}; value uniform 0; }}', fields['p_rgh'])
+        salts = {'inlet': case.salt.ahead, 'outlet': case.salt.astern}
         fields['salt'] = field('salt', '[0 0 0 0 0 0 0]', '0', {**centre,
-            **{n: f'type inletOutlet; phi phi; inletValue uniform {s}; value uniform {s};' for n, (_, s) in ends.items()},
+            **{n: f'type inletOutlet; phi phi; inletValue uniform {s}; value uniform {s};' for n, s in salts.items()},
             '"(top|hull)"': 'type zeroGradient;', ground: 'type zeroGradient;'})
     if case.sediment:
         q = case.sediment
-        ends = {'inlet': q.ahead, 'outlet': q.astern}
+        supply = {'inlet': q.ahead, 'outlet': q.astern}
         fields['C'] = field('C', '[1 -3 0 0 0 0 0]', f'{q.initial}', {**centre,
-            **{n: f'type inletOutlet; phi phiSed; inletValue uniform {v}; value uniform {v};' for n, v in ends.items()},
+            **{n: f'type inletOutlet; phi phiSed; inletValue uniform {v}; value uniform {v};' for n, v in supply.items()},
             'top': 'type inletOutlet; phi phiSed; inletValue uniform 0; value uniform 0;', 'hull': 'type zeroGradient;',
             ground: f'type mixed; refValue uniform 0; refGradient uniform 0; valueFraction uniform 0; value uniform {q.initial};'})
         stock = q.bed_layer * q.dry_density
@@ -728,7 +743,6 @@ bedProperties
 bedLoad {'true' if q.rolling else 'false'};
 bedVelocity ({-case.ground_speed} 0 0); {'speeds (' + ' '.join(f'({t:g} {v:g})' for t, v in case.speeds) + ');' if case.speeds else ''}; ledgerSpacing {case.cell};''')
     surfaces = surfaces_for(case, sinkage, trim)
-    n = case.iterations
     block, cells = block_mesh(case)
     big = 1e4
     files = {f'0.orig/{name}': text for name, text in fields.items()}
@@ -752,9 +766,9 @@ sigma 0;'''),
         'constant/turbulenceProperties': foam('turbulenceProperties',
             'simulationType RAS;\nRAS { RASModel kOmegaSST; turbulence on; printCoeffs off; }'),
         'system/controlDict': foam('controlDict', f'''application interFoam; libs ("libvesselSources.so" "libwaveModels.so");
-startFrom latestTime; startTime 0; stopAt endTime; endTime {n}; deltaT 1; writeControl timeStep; writeInterval {n};
+startFrom latestTime; startTime 0; stopAt endTime; endTime 1; deltaT 0.002; writeControl timeStep; writeInterval 1000;
 purgeWrite 2; writeFormat binary; writePrecision 8; timeFormat general; timePrecision 6; runTimeModifiable yes;'''),
-        'system/fvSchemes': foam('fvSchemes', '''ddtSchemes { default localEuler; }
+        'system/fvSchemes': foam('fvSchemes', '''ddtSchemes { default Euler; }
 gradSchemes { default Gauss linear; limitedGrad cellLimited Gauss linear 1; }
 divSchemes
 {
@@ -780,8 +794,6 @@ wallDist { method meshWave; }'''),
 PIMPLE
 {{
     momentumPredictor no; correctPhi {'yes' if case.rise else 'no'}; moveMeshOuterCorrectors no; nOuterCorrectors 1; nCorrectors 2; nNonOrthogonalCorrectors {1 if case.side_slope else 0};
-    maxCo 5; maxAlphaCo 2; rDeltaTSmoothingCoeff 0.05; rDeltaTDampingCoeff 0.5;
-    nAlphaSpreadIter 0; nAlphaSweepIter 0; maxDeltaT 1;
 }}
 relaxationFactors {{ equations {{ ".*" 1; }} }}
 cache {{ grad(U); }}'''),
@@ -792,7 +804,6 @@ cache {{ grad(U); }}'''),
 def estimate(case):
     """Mesh cells and a rough run time, s, on two ordinary processor cores."""
     cells = block_mesh(case)[1] * (1 if case.hull.kind == 'none' else .9)
-    step = case.step * case.cell / max(case.top_speed, .5)
     seconds = case.duration
     if not case.lock:
         seconds += (min(case.attitudes, 3) - 1) * case.duration / 2 + (case.sediment_duration if case.sediment else 0)
@@ -800,11 +811,16 @@ def estimate(case):
             seconds += (case.sediment.steps - 1) * (case.duration / 2 + case.sediment_duration)
     if case.rise:
         cells *= 2                                                  # moving the mesh about doubles the work
-    return int(cells), 3e-6 * cells * (seconds / step + case.startup)
+    return int(cells), 3e-6 * cells * seconds / case.time_step * (case.tide.stages if case.tide else 1)
 
 
 def warnings(case):
     out, h = [], case.hull
+    if case.tide:
+        day, cases = tidal_stages(case)
+        for stage, one in cases:
+            out += [q for q in warnings(one) if q not in out]
+        return out
     if case.sediment and case.sediment.years:
         fallen = collapse(case, case.bank_shape)[1]
         if fallen > .01:
@@ -818,10 +834,6 @@ def warnings(case):
             limit = bank_erosion.limit_speed(h.beam * h.draft / (k.width * -k.floor), -k.floor)
             if case.speed > .7 * limit:
                 out.append(f'Speed is {case.speed / limit:.0%} of the limit inside the chamber ({limit:.2f} m/s); vessels enter locks far slower.')
-        dz = layout(case)['surface_cell']
-        moved = [round(q / dz) * dz for q in k.levels]
-        if max(abs(a - b) for a, b in zip(moved, k.levels)) > .005:
-            out.append('Water levels rounded to the mesh: ' + ', '.join(f'{q:.2f}' for q in moved) + ' m.')
         if case.salt and not k.frames:
             out.append('Set how often to save the flow: salt totals and movies are worked out from saved flow.')
         for g in k.gates:
@@ -951,30 +963,22 @@ def build(case, folder, sinkage=0., trim=0., previous=None):
     return folder
 
 
-def real_time(case, folder, start, duration):
-    """Switch a started case from local time steps to one real time step."""
-    schemes, control = folder / 'system/fvSchemes', folder / 'system/controlDict'
-    schemes.write_text(schemes.read_text().replace('localEuler', 'Euler'))
+def set_clock(case, folder, duration):
+    control = folder / 'system/controlDict'
     text = control.read_text()
-    text = text[:text.index('startFrom')] + f'''startFrom latestTime; startTime 0; stopAt endTime; endTime {start + duration:g}; deltaT 0.002;
-adjustTimeStep yes; maxCo {case.courant}; maxAlphaCo 1; maxDeltaT {case.step * case.cell / max(case.top_speed, .5):.4g}; writeControl adjustableRunTime; writeInterval {case.lock.frames if case.lock and case.lock.frames else duration:g};
+    text = text[:text.index('startFrom')] + f'''startFrom latestTime; startTime 0; stopAt endTime; endTime {duration:g}; deltaT 0.002;
+adjustTimeStep yes; maxCo {case.courant}; maxAlphaCo 1; maxDeltaT {case.time_step:.4g}; writeControl adjustableRunTime; writeInterval {case.lock.frames if case.lock and case.lock.frames else duration:g};
 purgeWrite {0 if case.lock else 2}; writeFormat binary; writePrecision 8; timeFormat general; timePrecision 9; runTimeModifiable yes;
 '''
     control.write_text(text)
 
 
-def solve(case, folder, duration, startup=True, solver='interFoam'):
-    iterations = case.startup if startup else 0
+def solve(case, folder, duration, solver='interFoam', whole=False):
+    """Run for `duration`, or until the hull forces hold still unless `whole`."""
     sh(['decomposePar', '-force'], folder, 'log.decomposePar')
-    if iterations:
-        sh(mpi(case, ['interFoam']), folder, 'log.startup')
-    real_time(case, folder, iterations, duration)
-    for p in folder.glob(f'processor*/{iterations}/uniform/time'):
-        p.unlink()                                                  # otherwise the 1 s pseudo step is reused
-    if solver != 'interFoam' and iterations:                        # the start-up solver does not carry sediment along
-        for p in folder.glob('processor*'):
-            for name in ('C', 'Mbed'):
-                shutil.copy(p / '0' / name, p / str(iterations) / name)
+    set_clock(case, folder, duration)
+    if whole:
+        f = folder / 'system/fvOptions'; f.write_text(re.sub(r' settle \{[^}]*\}', '', f.read_text()))
     sh(mpi(case, [solver]), folder, f'log.{solver}')
     sh(['reconstructPar'] + ([] if case.lock and case.lock.frames else ['-latestTime']), folder, 'log.reconstructPar')
     for p in folder.glob('processor*'):
@@ -997,14 +1001,14 @@ def salt_slices(case, folder):
     if cache.exists():
         return dict(np.load(cache))
     (here / 'case.foam').touch(); reader = pyvista.POpenFOAMReader(str(here / 'case.foam')); reader.cell_to_point_creation = False
-    times = [t for t in reader.time_values if t >= case.startup]
+    times = [t for t in reader.time_values]
     x0, x1 = case.domain[0] - k.centre, case.domain[1] - k.centre + case.distance(k.duration)
     x, z = np.linspace(x0, x1, 400), np.linspace(-case.depth, k.top + .4, 70); X, Z = np.meshgrid(x, z, indexing='ij')
     first = [k.gates[0].x, k.gates[1].x]; salts, water, excess = [], [], []
     for t in times:
         reader.set_active_time_value(t); g = reader.read()['internalMesh']; c = g.cell_centers().points
         s, a = np.asarray(g.cell_data['salt'], float), np.clip(np.asarray(g.cell_data['alpha.water'], float), 0, 1); s = np.where(a > .02, np.maximum(s, 0), 0)
-        at = c[:, 0] - k.centre + case.distance(t - case.startup)
+        at = c[:, 0] - k.centre + case.distance(t)
         volume = abs(np.asarray(g.compute_cell_sizes(length=False, area=False)['Volume'], float)) * (1 if case.full else 2)
         # A pool starts at the shut gate's face, wherever across the lock that is
         aft, fore = at < k.gates[0].line(c[:, 1], k.width / 2), at > k.gates[1].line(c[:, 1], k.width / 2)
@@ -1013,7 +1017,7 @@ def salt_slices(case, folder):
         for store, value in ((salts, s), (water, a)):
             store.append(griddata(np.column_stack([at[near], c[near, 2]]) / [case.cell, case.cell_z], value[near], (X / case.cell, Z / case.cell_z), 'nearest').astype(np.float32))
         outside = (x < at.min()) | (x > at.max()); water[-1][outside] = 0
-    out = dict(times=np.array(times) - case.startup, x=x, z=z, salt=np.array(salts), water=np.array(water), excess=np.array(excess))
+    out = dict(times=np.array(times), x=x, z=z, salt=np.array(salts), water=np.array(water), excess=np.array(excess))
     np.savez_compressed(cache, **out)
     return out
 
@@ -1163,7 +1167,7 @@ def balance(case, folder, sinkage, trim, weight, tolerance=.004):
 def evolve(case, folder):
     """Reshape the channel over years of passages, working out the flow afresh at each step."""
     folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); q = case.sediment
-    left, now, previous, start, story, i = q.passages * q.years, case, None, (0., 0.), [], 0
+    left, now, previous, start, story, i = q.passages * q.years, case, None, None, [], 0
     (folder / 'case.json').write_text(json.dumps(asdict(case), indent=1) + '\n')
     keep = lambda years, c, **more: story.append(dict(years=years, width=top_width(c), area=c.area, bed_shape=c.bed_shape, bank_shape=c.bank_shape, **more))
     keep(0., case)
@@ -1188,9 +1192,87 @@ def evolve(case, folder):
     return story
 
 
-def run(case, folder, gain=1., start=(0., 0.), previous=None):
+def first_guess(case):
+    """Canal theory's fall of the water, a good first sinkage; the vessel sinks close to that far."""
+    if case.attitudes < 2:
+        return 0.
+    return min(.9 * max(float(case.theory()['drawdown']), 0.), .3 * (case.depth - case.hull.draft))
+
+
+def tidal_stages(case):
+    """The tide at the site, and the case to run at each stage: depth, width, current and lock levels of that moment."""
+    t, k = case.tide, case.lock
+    day = tides.canal(t, case.width, case.depth, case.side_slope, shut=bool(k)); out = []
+    for stage in tides.stages(t, day):
+        try:
+            out.append((stage, at_stage(replace(case, tide=None), t, day, stage)))
+        except ValueError as exc:
+            raise ValueError(f"{stage['name']} at hour {stage['hour']:.1f}, level {stage['level']:+.2f} m: {exc}") from None
+    return day, out
+
+
+def at_stage(plain, t, day, stage):
+    k, up = plain.lock, stage['level']
+    require(plain.depth + up > 0 and top_width(plain) + 2 * plain.side_slope * up > 0, 'The channel is dry at this stage of the tide')
+    deeper = lambda c, by: replace(c, depth=c.depth + by, width=c.width + 2 * c.side_slope * by,
+                                   bank_shape=tuple((z - by, q) for z, q in c.bank_shape),
+                                   sediment=replace(c.sediment, bank_top=max(c.sediment.bank_top - by, .01)) if c.sediment else None)
+    if not k:
+        along = stage['current'] * (1 if t.heading == 'inland' else -1)
+        one = replace(deeper(plain, up), current=plain.current + along)
+    else:                                                           # the sea side of the lock follows the tide during the run too
+        sea = 2 if t.heading == 'seaward' else 0
+        levels = [q + up if i == sea or (i == 1 and q == k.levels[sea]) else q for i, q in enumerate(k.levels)]
+        seconds = np.linspace(0, k.duration, max(int(k.duration / 300) + 1, 2))
+        moved = np.interp(stage['hour'] + seconds / 3600, day['hours'], day['level']) - up
+        change = {'tide_ahead' if sea else 'tide_astern': tuple((float(a), round(float(b), 6)) for a, b in zip(seconds, moved))}
+        base = levels[0] if plain.hull.kind != 'none' else 0.   # a vessel's draft is measured from the water it floats in
+        lock = replace(k, levels=tuple(round(q - base, 6) for q in levels), floor=k.floor - base, top=k.top - base)
+        one = {f.name: getattr(plain, f.name) for f in fields(plain)}
+        d = max(plain.depth + base, .01)
+        one.update(change, lock=lock, depth=d, width=plain.width + 2 * plain.side_slope * base, bank_shape=tuple((z - base, q) for z, q in plain.bank_shape))
+        if plain.sediment:
+            one['sediment'] = replace(plain.sediment, bank_top=max(plain.sediment.bank_top - base, .01))
+        one = Case(**one)
+    return one
+
+
+def run_tide(case, folder):
+    """Run every stage of the tidal day and average them."""
+    folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'case.json').write_text(json.dumps(asdict(case), indent=1) + '\n')
+    day, cases = tidal_stages(case); done = []
+    slim = {k: [round(float(q), 5) for q in v[::10]] for k, v in day.items()}
+    for i, (stage, one) in enumerate(cases):
+        print(f"Tide stage {i + 1} of {len(cases)}, {stage['name'].lower()} at hour {stage['hour']:.1f}: level {stage['level']:+.2f} m"
+              + ('' if case.lock else f", current {stage['current']:+.2f} m/s inland"), flush=True)
+        run(one, folder / f'stage{i + 1}')
+        done.append({**stage, **stage_result(one, folder / f'stage{i + 1}')})
+        (folder / 'tide.json').write_text(json.dumps(dict(day=slim, stages=done), indent=1) + '\n')
+    return done
+
+
+def stage_result(case, folder):
+    out = {}
+    if case.lock:
+        h = lock_history(folder / 'passage'); out.update(levels=case.lock.levels, chamber=float(h['chamber'][-1]))
+        if case.salt:
+            s = salt_history(case, folder); out.update(salt=float(s['passed'][-1]), side=s['side'])
+    else:
+        q = report(folder); out.update({k: q[k] for k in ('fall_at_bank', 'sinkage', 'drag', 'balanced', 'stress_99th_percentile')},
+                                       clearance=case.depth - case.hull.draft - q['sinkage'])
+    if case.sediment:
+        c = bed_change(case, folder / ('passage' if case.lock else 'sediment'))
+        for name, key in (('bed', 'bed'), ('bank', 'bankPort')):
+            out[name] = float(np.average(c[key]['profile'], weights=c[key]['area']))
+    return out
+
+
+def run(case, folder, gain=1., start=None, previous=None):
     if case.sediment and case.sediment.years:
         return evolve(case, folder)
+    if case.tide:
+        return run_tide(case, folder)
     folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
     (folder / 'case.json').write_text(json.dumps(asdict(case), indent=1) + '\n')
     for text in warnings(case):
@@ -1203,12 +1285,14 @@ def run(case, folder, gain=1., start=(0., 0.), previous=None):
         return lock_history(here)
     v, f = hull_surface(case.hull)
     weight = buoyancy(v[f])
-    sinkage, trim = start
+    sinkage, trim = start or (first_guess(case), 0.)
     first, log = previous is None, []
     clearance = case.depth - case.hull.draft
     for i in range(case.attitudes if first else 1):
         here = build(case, folder / f'attitude{i}', sinkage, trim, previous)
-        solve(case, here, case.duration if first and i == 0 else round(case.duration / 2), startup=first and i == 0)
+        if i or not first:                                          # the flow is carried over, so it settles sooner
+            f = here / 'system/fvOptions'; f.write_text(f.read_text().replace(f'earliest {.5 * case.duration:.6g};', f'earliest {.3 * case.duration:.6g};'))
+        solve(case, here, case.duration)
         result = balance(case, here, sinkage, trim, weight)
         log.append(result)
         (folder / 'attitudes.json').write_text(json.dumps(log, indent=1) + '\n')
@@ -1227,7 +1311,7 @@ def run(case, folder, gain=1., start=(0., 0.), previous=None):
         last = log[-1]
         here = build(case, folder / 'sediment', last['sinkage'], last['trim'], here)
         print('Sediment stage', flush=True)
-        solve(case, here, case.sediment_duration, startup=False, solver='sedimentInterFoam')
+        solve(case, here, case.sediment_duration, solver='sedimentInterFoam', whole=True)
         print(bed_summary(bed_change(case, here)), flush=True)
     return log
 
@@ -1275,7 +1359,7 @@ def report(folder):
         wet = (abs(c[:, 0]) < .75 * case.hull.length) & (c[:, 2] < float(z[beside].min()) - case.cell_z)
         stress[name] = float(np.percentile(t[wet], 99))
     out = dict(speed=case.speed, theory={k: bool(v) if isinstance(v, (bool, np.bool_)) else float(v) for k, v in case.theory().items()},
-               fall_at_bank=before - float(z[beside].min()), level_before=before, below_still_level=-float(z[beside].min()),
+               fall_at_bank=-float(z[beside].min()), level_before=before,   # both from still water, which the ends hold
                sinkage=log[-1]['sinkage'] + log[-1]['step'][0], trim_degrees=math.degrees(log[-1]['trim'] + log[-1]['step'][1]),   # with the last correction
                stress_99th_percentile=stress, drag=log[-1]['drag'], balanced=log[-1]['balanced'], notes=warnings(case))
     (folder / 'report.json').write_text(json.dumps(out, indent=1) + '\n')
@@ -1311,12 +1395,45 @@ def plot_evolution(folder, case, figure):
     return '\n'.join(lines)
 
 
+def plot_tide(folder, case, figure):
+    d = json.loads((folder / 'tide.json').read_text()); day, rows = d['day'], d['stages']
+    blue, orange, grey, dark = '#1f6fb2', '#d9691e', '#8b979d', '#1d2b33'
+    keys = [('salt', 'Salt gained by the fresher side per lockage', 'tonnes', 1e-3)] if case.salt else [] if case.lock else \
+        [('fall_at_bank', 'Water fall at the bank', 'cm', 100), ('clearance', 'Water left under the sunken vessel', 'm', 1)]
+    if case.sediment:
+        keys += [('bank', 'Bank change per passage (minus is erosion)', 'mm', 1000), ('bed', 'Bed change per passage', 'mm', 1000)]
+    axes = np.atleast_1d(figure.subplots(1 + (not case.lock) + len(keys), 1)).tolist()
+    hours = np.array(day['hours']) - day['hours'][0]; at = [q['hour'] - day['hours'][0] for q in rows]
+    ax = axes.pop(0); ax.plot(hours, day['sea'], color=grey, ls='--', label='At the sea'); ax.plot(hours, day['level'], color=blue, label='At the lock' if case.lock else 'At the site')
+    ax.plot(at, [q['level'] for q in rows], 'o', color=orange, label='3D runs'); ax.set(title='Water level through the tidal day', ylabel='m'); ax.legend(frameon=False, fontsize=8)
+    if not case.lock:
+        ax = axes.pop(0); ax.axhline(0, color=grey, lw=.8); ax.plot(hours, day['current'], color=dark); ax.plot(at, [q['current'] for q in rows], 'o', color=orange)
+        ax.set(title='Tidal current (plus is inland)', ylabel='m/s', xlabel='Hours')
+    lines = [f"Tide of {np.ptp(day['level']):.2f} m at the {'lock' if case.lock else 'site'}" + ('.' if case.lock else f", with currents up to {max(map(abs, day['current'])):.2f} m/s.")]
+    if len(rows) < case.tide.stages:
+        lines.append(f'Only {len(rows)} of {case.tide.stages} stages are finished.')
+    for ax, (key, title, unit, scale) in zip(axes, keys):
+        v = [scale * q[key] for q in rows]
+        ax.bar(range(len(v)), v, color=blue, width=.6); ax.axhline(np.mean(v), color=orange, lw=1.2, ls='--'); ax.axhline(0, color=grey, lw=.8)
+        ax.set(title=title, ylabel=unit); ax.set_xticks(range(len(v)), [f"{q['name']}, {q['hour'] - day['hours'][0]:.0f} h" for q in rows])
+        lines.append(f'{title}: {min(v):.3g} to {max(v):.3g} {unit} over the tide, {np.mean(v):.3g} on average (dashed).')
+    if case.lock and not keys:
+        lines += [f"{q['name']}: levels {', '.join(f'{z:.2f}' for z in q['levels'])} m at the start; chamber ends at {q['chamber']:.2f} m." for q in rows]
+    for ax in figure.axes:
+        ax.title.set_size(10); ax.tick_params(labelsize=8); ax.xaxis.label.set_size(8); ax.yaxis.label.set_size(8)
+    lines.append('Each stage counts equally, as if vessels pass at any time of the tide. Erosion by the tide alone between passages is not included.' if case.sediment else
+                 'Each stage counts equally, as if vessels pass at any time of the tide.')
+    return '\n'.join(lines)
+
+
 def plot_results(folder, figure):
     """Draw a finished run on a matplotlib figure; returns a plain-language summary."""
     folder = Path(folder); case = load(folder / 'case.json')
     figure.clear(); lines = []
     if case.sediment and case.sediment.years:
         return plot_evolution(folder, case, figure)
+    if case.tide:
+        return plot_tide(folder, case, figure)
     here = folder / ('passage' if case.lock else 'sediment')
     sediment = bed_change(case, here) if case.sediment else None
     axes = np.atleast_1d(figure.subplots(1 + 2 * bool(sediment) + bool(case.lock) + 2 * bool(case.salt), 1)).tolist()

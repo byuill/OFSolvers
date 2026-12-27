@@ -7,7 +7,8 @@ Class
 
 Description
     Pressure p_rgh of a still pool: water level `level` above the datum, and
-    salinity `salinity` through its depth. Level and depth are along z.
+    salinity `salinity` through its depth. Level and depth are along z. The
+    level may change with time; use vesselPoolLevel for alpha.water with it.
 
     inlet { type vesselPoolPressure; level 0.5; salinity 20; contraction 7.7e-4; value uniform 0; }
 
@@ -16,6 +17,7 @@ Description
 #define vesselPoolPressureFvPatchScalarField_H
 
 #include "fixedValueFvPatchFields.H"
+#include "poolLevel.H"
 
 namespace Foam
 {
@@ -24,7 +26,8 @@ class vesselPoolPressureFvPatchScalarField
 :
     public fixedValueFvPatchScalarField
 {
-    scalar level_, salinity_, beta_;
+    poolLevel level_;
+    scalar salinity_, beta_;
 
 public:
 

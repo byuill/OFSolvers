@@ -63,13 +63,13 @@ class Movie:
         here = folder / 'passage'
         self.history = vc.lock_history(here); self.rise = vc.rise_history(here) if c.rise else None; self.scale = exaggeration or (10. if k.level else 1.)
         times = sorted((float(p.name) for p in here.iterdir() if p.name.replace('.', '', 1).isdigit()))
-        times = [t for t in times if t >= c.startup and (t > 0 or not c.startup)]
+        times = [t for t in times]
         self.half = k.length / 2 + k.wall + reach
         self.wide = k.width / 2 + 12
         self.gx = np.arange(-self.half, self.half + .1, 1.); self.gy = np.arange(-k.width / 2 - 6, k.width / 2 + 6.1, .75)
         cache = folder / 'levels.npz'
         if not cache.exists():
-            np.savez(cache, times=np.array(times) - c.startup, level=np.array([self.water(here, t) for t in times], np.float32))
+            np.savez(cache, times=np.array(times), level=np.array([self.water(here, t) for t in times], np.float32))
         d = np.load(cache); self.times, self.level = d['times'], d['level']
         X, Y = np.meshgrid(self.gx, self.gy, indexing='ij')         # nothing to show inside the walls
         self.level = np.where((abs(X) < k.length / 2 + k.wall) & (abs(Y) > k.width / 2), 0., self.level)
@@ -87,7 +87,7 @@ class Movie:
         r = pyvista.POpenFOAMReader(str(here / 'case.foam')); r.cell_to_point_creation = True; r.set_active_time_value(t)
         r.disable_all_cell_arrays(); r.enable_cell_array('alpha.water')
         p = np.asarray(r.read()['internalMesh'].contour([.5], scalars='alpha.water', preference='point').points)
-        x = p[:, 0] - self.centre(t - self.case.startup)
+        x = p[:, 0] - self.centre(t)
         inside = (x > -self.half - 5) & (x < self.half + 5)
         X, Y = np.meshgrid(self.gx, self.gy if self.case.full else self.gy[self.gy >= 0], indexing='ij')
         z = np.zeros(X.shape)

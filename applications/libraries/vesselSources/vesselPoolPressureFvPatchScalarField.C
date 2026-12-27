@@ -11,13 +11,13 @@ License
 
 Foam::vesselPoolPressureFvPatchScalarField::vesselPoolPressureFvPatchScalarField(const fvPatch& p, const DimensionedField<scalar, volMesh>& iF)
 :
-    fixedValueFvPatchScalarField(p, iF), level_(0), salinity_(0), beta_(7.7e-4)
+    fixedValueFvPatchScalarField(p, iF), level_(), salinity_(0), beta_(7.7e-4)
 {}
 
 Foam::vesselPoolPressureFvPatchScalarField::vesselPoolPressureFvPatchScalarField(const fvPatch& p, const DimensionedField<scalar, volMesh>& iF, const dictionary& dict)
 :
     fixedValueFvPatchScalarField(p, iF, dict),
-    level_(readScalar(dict.lookup("level"))),
+    level_(dict),
     salinity_(dict.lookupOrDefault<scalar>("salinity", 0)),
     beta_(dict.lookupOrDefault<scalar>("contraction", 7.7e-4))
 {}
@@ -41,16 +41,21 @@ void Foam::vesselPoolPressureFvPatchScalarField::updateCoeffs()
 {
     if (updated()) return;
     const scalar g = mag(meshObjects::gravity::New(db().time()).value());
-    const scalarField depth(level_ - patch().Cf().component(vector::Z));
-    // p_rgh = p + rho g z. The rest of the water column's salt weighs on top.
-    operator==(1000*g*(level_*pos(depth) + beta_*salinity_*max(depth, scalar(0))));
+    const scalar level = level_.at(db().time().value());
+    scalarField low, high;
+    poolLevel::heights(patch(), low, high);
+    const scalarField wet(poolLevel::wetted(level, low, high));
+    const scalarField depth(max(level - patch().Cf().component(vector::Z), scalar(0)));
+    // p_rgh = p + rho g z. In a partly wet row, the value that balances the solver's own density
+    // jumps at rest (`high`); below it, the level itself. The column's salt weighs on top.
+    operator==(999*g*wet*(neg(wet - 1)*high + pos0(wet - 1)*level) + 1000*g*beta_*salinity_*depth);
     fixedValueFvPatchScalarField::updateCoeffs();
 }
 
 void Foam::vesselPoolPressureFvPatchScalarField::write(Ostream& os) const
 {
     fvPatchScalarField::write(os);
-    os.writeEntry("level", level_);
+    level_.write(os);
     os.writeEntry("salinity", salinity_);
     os.writeEntry("contraction", beta_);
     writeEntry("value", os);

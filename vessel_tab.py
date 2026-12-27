@@ -11,10 +11,11 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Polygon, Rectangle
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QHeaderView,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QHeaderView,
                              QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QTableWidget,
                              QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
+import tide as tides
 import vessel_case as vc
 from foam_io import write_case_files
 
@@ -56,14 +57,20 @@ BED = [('bed_stress', 'Bed: stress that starts erosion (Pa)', .2, .001, 1000, 3,
        ('bank_stress', 'Banks: stress that starts erosion (Pa)', .5, .001, 1000, 3, '', 1), ('bank_rate', 'Banks: erosion at twice that stress (g/m²/s)', .05, 0, 1e5, 4, '', 1e-3),
        ('bed_layer', 'Erodible thickness (m)', .1, .0001, 50, 4, '', 1), ('dry_density', 'Dry density of the deposit (kg/m³)', 500, 50, 2600, 0, 'Turns mass into thickness', 1),
        ('passages', 'Passages per year', 1000, 0, 1e6, 0, 'Only scales the yearly figures', 1)]
+TIDE = [('mean', 'Mean sea level above still water (m)', 0, -10, 10, 2, 'The channel depth is measured from still water'),
+        ('distance', 'Canal from the sea to this site or lock (km)', 10, .1, 500, 2, '', 1e3), ('beyond', 'Canal from this site to its inland end (km)', 10, 0, 500, 2, 'Not used with a lock, which shuts the canal', 1e3),
+        ('storage', 'Water surface the tide fills, over the canal alone', 1, 1, 1000, 1, 'Side bayous, ponds and open marsh make this larger. It largely sets how strong the current is', 1),
+        ('manning', 'Canal roughness (Manning n)', .025, .005, .2, 3, '', 1), ('river', 'Steady flow towards the sea (m³/s)', 0, 0, 1e5, 1, 'Not used with a lock or a lake', 1),
+        ('begin', 'Tidal day starts at hour', 0, -1e5, 1e6, 1, 'Counted from the start of a gauge record', 1), ('stages', 'Moments of the tide to run in 3D', 4, 1, 24, 0, 'Run time grows with each one', 1)]
 MESH = [('cell', 'Cell length (m)', 1.5, .02, 50, 3, ''), ('cell_y', 'Cell width beside the hull (m)', .7, .02, 50, 3, ''),
-        ('cell_z', 'Cell height at the water surface (m)', .1, .005, 5, 3, ''), ('settle', 'Settling time (s)', 0, 0, 1e5, 1, '0 chooses it from the canal length'),
+        ('cell_z', 'Cell height at the water surface (m)', .1, .005, 5, 3, ''), ('settle', 'Longest settling time (s)', 0, 0, 1e5, 1, '0 chooses it from the canal length. The run stops sooner once the forces hold still'),
         ('domain_aft', 'Lock model: starts at (m)', -275, -1e4, 0, 1, 'Behind the vessel; used only with a lock'),
         ('domain_fore', 'Lock model: ends at (m)', 260, 0, 1e4, 1, 'Ahead of the vessel; used only with a lock')]
 KINDS = [('Sector', 'sector'), ('Miter', 'miter'), ('Sliding', 'slide'), ('Lift', 'lift')]
 HULLS = [('Barge', 'barge'), ('Pushed tow', 'tow'), ('Workboat', 'workboat'), ('No vessel (lock only)', 'none')]
 EXAMPLES = [('Barge in a canal', 'barge.json'), ('Workboat, sloping banks', 'workboat.json'), ('Workboat through a lock', 'lock-passage.json'),
-            ('Full lockage: enter, rise, leave', 'lock-full-cycle.json'), ('Saltwater through a lock', 'lock-salt.json'), ('Lock filling', 'lock-filling.json'), ('Lock filling with sediment', 'lock-sediment.json'), ('Barge eroding a canal', 'barge-sediment.json'), ('Canal reshaped over years', 'barge-reshaping.json')]
+            ('Full lockage: enter, rise, leave', 'lock-full-cycle.json'), ('Saltwater through a lock', 'lock-salt.json'), ('Lock filling', 'lock-filling.json'), ('Lock filling with sediment', 'lock-sediment.json'), ('Barge eroding a canal', 'barge-sediment.json'), ('Canal reshaped over years', 'barge-reshaping.json'),
+            ('Barge through a tidal day', 'barge-tide.json'), ('Salt lock on a tide', 'lock-tide.json')]
 
 
 def timetable(start, moves):
@@ -243,7 +250,7 @@ class VesselTab(QWidget):
         root.addLayout(top)
         split = QSplitter(Qt.Orientation.Horizontal); root.addWidget(split, 1)
         self.pages = QTabWidget(); split.addWidget(self.pages)
-        self._channel_page(); self._vessel_page(); self._lock_page(); self._sediment_page(); self._mesh_page()
+        self._channel_page(); self._vessel_page(); self._lock_page(); self._tide_page(); self._sediment_page(); self._mesh_page()
         right = QTabWidget(); self.views = right; split.addWidget(right)
         preview = QWidget(); box = QVBoxLayout(preview)
         self.figure = Figure(figsize=(6, 5), layout='constrained'); self.canvas = FigureCanvasQTAgg(self.figure)
@@ -324,6 +331,38 @@ class VesselTab(QWidget):
         self.gates[0].add_move(60, 0, 100 / 60); self.gates[1].add_move(40, 100, 100 / 70)
         self.use_lock.toggled.connect(self._toggle); self.use_lock.toggled.connect(self.changed); page.addStretch()
 
+    def _tide_page(self):
+        page = self._page('Tide'); self.tide, self.record = {}, ()
+        self.use_tide = QCheckBox('Include a tide'); page.addWidget(self.use_tide)
+        self.tide_body = QWidget(); body = QVBoxLayout(self.tide_body); body.setContentsMargins(0, 0, 0, 0); page.addWidget(self.tide_body)
+        note = QLabel('A quick model of the whole canal finds the water level and current here through a tidal day. The 3D model then runs at several moments of it.')
+        note.setWordWrap(True); body.addWidget(note)
+        group = QGroupBox('Tide at the sea'); form = QFormLayout(group)
+        self.parts = Table(['Height above mean (m)', 'Period (h)', 'High water at (h)'], [(.27, 24.84, 0), (.1, 12.42, 3)]); self.parts.changed.connect(self.changed); form.addRow(self.parts)
+        row = QHBoxLayout(); self.gauge_button, self.gauge_clear = QPushButton('Use a gauge record (CSV)'), QPushButton('Go back to the table')
+        self.gauge_button.setToolTip('Two columns: time, in hours or as dates, and level in metres above still water')
+        self.gauge_button.clicked.connect(self.choose_gauge); self.gauge_clear.clicked.connect(lambda: self.use_record(())); row.addWidget(self.gauge_button); row.addWidget(self.gauge_clear); form.addRow(row)
+        self.gauge_text = QLabel(); self.gauge_text.setWordWrap(True); form.addRow(self.gauge_text); body.addWidget(group)
+        form = self._group(body, 'Canal and timing', TIDE, self.tide)
+        self.inland = QComboBox(); self.inland.addItem('Closed', 'closed'); self.inland.addItem('Lake that holds its level', 'lake'); form.addRow('Inland end of the canal', self.inland)
+        self.heading = QComboBox(); self.heading.addItem('Inland', 'inland'); self.heading.addItem('Towards the sea', 'seaward'); form.addRow('Vessel heads', self.heading)
+        self.heading.setToolTip('With a lock this also says where the sea is: ahead when heading towards it, otherwise astern')
+        for box in (self.inland, self.heading):
+            box.currentIndexChanged.connect(self.changed)
+        self.use_tide.toggled.connect(self._toggle); self.use_tide.toggled.connect(self.changed); page.addStretch()
+
+    def use_record(self, record):
+        self.record = tuple(record); self.parts.setEnabled(not self.record); self.gauge_clear.setEnabled(bool(self.record))
+        self.gauge_text.setText(f'Gauge record: {len(self.record):,} readings over {self.record[-1][0] - self.record[0][0]:.0f} hours.' if self.record else ''); self.changed()
+
+    def choose_gauge(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Gauge record', self.case_dir, 'CSV files (*.csv *.txt)')
+        if path:
+            try:
+                self.use_record(tides.read_gauge(path))
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, 'Vessel and lock', str(exc))
+
     def _sediment_page(self):
         page = self._page('Sediment and bed'); self.sediment = {}
         self.use_sediment = QCheckBox('Include sediment, erosion and shoaling'); page.addWidget(self.use_sediment)
@@ -353,6 +392,8 @@ class VesselTab(QWidget):
             box.setEnabled(vessel)
         self.use_prop.setEnabled(vessel); self.prop_group.setVisible(vessel and self.use_prop.isChecked())
         self.salt_group.setVisible(self.use_salt.isChecked()); self.lock_body.setVisible(self.use_lock.isChecked()); self.sediment_body.setVisible(self.use_sediment.isChecked())
+        tide = self.use_tide.isChecked(); self.tide_body.setVisible(tide); self.reshape_group.setEnabled(not lock and not tide)
+        self.tide['beyond'].setEnabled(not lock); self.tide['river'].setEnabled(not lock); self.inland.setEnabled(not lock)
         self.plain['current'].setEnabled(not self.use_lock.isChecked()); self.balance.setEnabled(vessel and not self.use_lock.isChecked())
 
     # ------------------------------------------------------------ settings
@@ -368,7 +409,7 @@ class VesselTab(QWidget):
                     side_slope=p['side_slope'].value() if self.shape.currentText() == 'Trapezoid' else 0., roughness=p['roughness'].value(),
                     hull=hull, offset=p['offset'].value(), full=bool(p['offset'].value()) or self.extras.get('full', False),
                     cell=p['cell'].value(), cell_y=p['cell_y'].value(), cell_z=p['cell_z'].value(), settle=p['settle'].value(),
-                    attitudes=5 if self.balance.isChecked() else 1, processors=self.cores.value(), propeller=None, lock=None, sediment=None, salt=None, domain=())
+                    attitudes=5 if self.balance.isChecked() else 1, processors=self.cores.value(), propeller=None, lock=None, sediment=None, salt=None, tide=None, domain=())
         if self.shape.currentText() == 'Surveyed':
             points = self.survey.read()
             case.update(self.loaded_shape[1] if points == self.loaded_shape[0] else vc.survey(points))
@@ -389,7 +430,11 @@ class VesselTab(QWidget):
             case['salt'] = dict(self.salt_extras, **{k: b.value() for k, b in self.salt.items()})
         if self.use_sediment.isChecked():
             case['sediment'] = {f[0]: float(f'{self.sediment[f[0]].value() * f[7]:.10g}') for f in SEDIMENT + SUPPLY + BED + RESHAPE}
-            case['sediment'].update(rolling=self.rolling.isChecked(), steps=int(self.sediment['steps'].value()), years=0. if lock else self.sediment['years'].value())
+            case['sediment'].update(rolling=self.rolling.isChecked(), steps=int(self.sediment['steps'].value()), years=0. if lock or self.use_tide.isChecked() else self.sediment['years'].value())
+        if self.use_tide.isChecked():
+            case['tide'] = {f[0]: float(f'{self.tide[f[0]].value() * (f[7] if len(f) > 7 else 1):.10g}') for f in TIDE}
+            case['tide'].update(stages=int(self.tide['stages'].value()), constituents=() if self.record else self.parts.read(), record=self.record,
+                                inland=self.inland.currentData(), heading=self.heading.currentData())
         return case
 
     extras, loaded_shape, salt_extras = {}, (None, None), {}
@@ -401,7 +446,7 @@ class VesselTab(QWidget):
         """Fill the page from a case. Settings this page does not show are kept."""
         self.loading = True
         shown = {'speed', 'current', 'width', 'depth', 'side_slope', 'roughness', 'hull', 'offset', 'cell', 'cell_y', 'cell_z', 'settle',
-                 'attitudes', 'processors', 'propeller', 'lock', 'sediment', 'domain', 'speeds', 'rise', 'bed_shape', 'bank_shape', 'salt'}
+                 'attitudes', 'processors', 'propeller', 'lock', 'sediment', 'domain', 'speeds', 'rise', 'bed_shape', 'bank_shape', 'salt', 'tide'}
         self.extras = {k: v for k, v in asdict(case).items() if k not in shown}
         for key in ('speed', 'current', 'width', 'depth', 'roughness', 'offset', 'cell', 'cell_y', 'cell_z', 'settle'):
             self.plain[key].setValue(getattr(case, key))
@@ -436,6 +481,12 @@ class VesselTab(QWidget):
             self.salt_extras = dict(contraction=case.salt.contraction)
             for key, box in self.salt.items():
                 box.setValue(getattr(case.salt, key))
+        self.use_tide.setChecked(bool(case.tide))
+        if case.tide:
+            for f in TIDE:
+                self.tide[f[0]].setValue(getattr(case.tide, f[0]) / (f[7] if len(f) > 7 else 1))
+            self.parts.show_rows(case.tide.constituents); self.use_record(case.tide.record)
+            self.inland.setCurrentIndex(self.inland.findData(case.tide.inland)); self.heading.setCurrentIndex(self.heading.findData(case.tide.heading))
         self.use_sediment.setChecked(bool(case.sediment))
         if case.sediment:
             self.rolling.setChecked(case.sediment.rolling)
@@ -468,7 +519,9 @@ class VesselTab(QWidget):
         if self.loading:
             return
         try:
-            case = self.case(); cells, seconds = vc.estimate(case); notes = vc.warnings(case)
+            case = self.case(); cells, seconds = vc.estimate(case); notes = vc.warnings(case); plan = None
+            if case.tide:
+                day, runs = plan = vc.tidal_stages(case)
         except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError) as exc:
             self.status.setText(f'Fix this first: {exc}'); self.run_button.setEnabled(False); self.save_button.setEnabled(False)
             return
@@ -477,13 +530,15 @@ class VesselTab(QWidget):
         lines = [f'About {cells:,} cells. Rough run time on two ordinary cores: {length}.']
         if not case.lock:
             t = case.theory(); lines.append(f"Canal theory: water falls {100 * t['drawdown']:.0f} cm beside the vessel; speed limit {t['limit_speed']:.1f} m/s.")
+        if plan:
+            lines.append(f"Tide here: {np.ptp(day['level']):.2f} m" + ('.' if case.lock else f", currents up to {abs(day['current']).max():.2f} m/s.") + f' {len(runs)} separate 3D runs, each over a few minutes of the tide.')
         self.status.setText('\n'.join(lines + ['Note: ' + n for n in notes]))
-        self.draw(case)
+        self.draw(case, plan)
 
-    def draw(self, case):
+    def draw(self, case, tide_plan=None):
         t = self.slider.value() / 200 * (case.duration if case.lock else 1); self.slider.setEnabled(bool(case.lock)); self.clock.setText(f'{t:.0f} s' if case.lock else 'steady')
-        fig = self.figure; fig.clear(); rows = 3 if case.lock else 2
-        axes = fig.subplots(rows, 1, height_ratios=[1.3, 1, .9][:rows])
+        fig = self.figure; fig.clear(); rows = 2 + bool(case.lock) + bool(tide_plan)
+        axes = fig.subplots(rows, 1, height_ratios=[1.3, 1, .9, .9][:rows])
         plan, cross = axes[0], axes[1]; half = case.width / 2; h, k = case.hull, case.lock
         lay = vc.layout(case)['x']; x0, x1 = lay[:2]; at = k.centre - case.distance(t) if k else 0
         # Along the canal, in the frame of the lock so that the vessel is seen to move.
@@ -534,6 +589,12 @@ class VesselTab(QWidget):
                 times, open_ = np.array(g.opening).T
                 ax.plot(grid, [100 * smooth(q, times, open_) for q in grid], style, color=GATE if style == '-' else INK, label=f'Gate {name}')
             ax.axvline(t, color='#9aa5ab', lw=1); ax.set(ylim=(-5, 105), xlim=(0, k.duration), xlabel='Seconds', ylabel='% open', title='Gate operation'); ax.legend(frameon=False, fontsize=8)
+        if tide_plan:
+            day, runs = tide_plan; ax = axes[-1]; start = day['hours'][0]; blue = '#1f6fb2'
+            ax.plot(day['hours'] - start, day['level'], color=blue); ax.plot([q['hour'] - start for q, _ in runs], [q['level'] for q, _ in runs], 'o', color=GATE)
+            ax.set(title='Tide here' + ('' if case.lock else ': level (line) and inland current (dashed)') + '; dots are the 3D runs', xlabel='Hours', ylabel='m'); ax.set_xlim(0, tides.DAY)
+            if not case.lock:
+                other = ax.twinx(); other.plot(day['hours'] - start, day['current'], '--', color=INK, lw=1.1); other.set_ylabel('m/s', fontsize=8); other.tick_params(labelsize=8); other.spines['top'].set_visible(False)
         for ax in axes:
             ax.title.set_size(10); ax.tick_params(labelsize=8); ax.xaxis.label.set_size(8); ax.yaxis.label.set_size(8)
             for spine in ('top', 'right'):
@@ -565,11 +626,15 @@ class VesselTab(QWidget):
         folder = Path(self.case_dir or '.') / RESULTS
         if not (folder / 'case.json').is_file():
             QMessageBox.warning(self, 'Vessel and lock', 'Run the case first.'); return
-        case = vc.load(folder / 'case.json')
+        case = vc.load(folder / 'case.json'); source = RESULTS
+        if case.tide:
+            source = f'{RESULTS}/stage1'                            # high water
+            if not (Path(self.case_dir) / source / 'case.json').is_file():
+                QMessageBox.warning(self, 'Vessel and lock', 'No stage of the tide has finished yet.'); return
         if case.lock and not case.lock.frames:
             QMessageBox.warning(self, 'Vessel and lock', 'Set how often to save the flow on the Lock page, then run again.'); return
         script = 'visualize_salt.py' if case.salt else 'visualize_lock.py' if case.lock else 'visualize_vessel.py'
-        self.command_requested.emit([sys.executable, str(ROOT / script), RESULTS, '--output', str(folder.resolve() / 'movie.mp4')], 'vessel_movie')
+        self.command_requested.emit([sys.executable, str(ROOT / script), source, '--output', str(folder.resolve() / 'movie.mp4')], 'vessel_movie')
 
     def show_results(self):
         folder = Path(self.case_dir or '.') / RESULTS

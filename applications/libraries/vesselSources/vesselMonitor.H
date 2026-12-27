@@ -13,6 +13,10 @@ Description
     the shear stress on the bed and banks (wallShear, Pa, exerted by the
     water) with the other fields.
 
+    With a `settle` block the run ends early once the lift holds still: when
+    its averages over the last `windows` spells of `window` seconds lie within
+    `tolerance` newtons of each other, and not before `earliest`.
+
     Written as a source, not a function object, because the OpenFOAM v1912
     package in Ubuntu 24.04 rejects every function object.
 
@@ -41,6 +45,13 @@ class vesselMonitor
     label lastIndex_;
     autoPtr<OFstream> file_;
     volVectorField shear_;
+
+    scalar window_, earliest_, tolerance_, sum_, lasted_, before_;
+    label windows_;
+    DynamicList<scalar> means_;
+
+    //- Add one step's lift to the running averages; stop the run if steady
+    void watch(const scalar lift);
 
 public:
 

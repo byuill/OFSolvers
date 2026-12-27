@@ -1,9 +1,8 @@
 # Vessel wake solver, with locks, sediment and bed change
 
-Status, 27 December 2026. **Experimental.** Checked against canal theory and simple balances. One
-[comparison with tanker model tests](validation/tanker-canal/README.md) gave **mixed results**: sinkage was
-2% low at the highest speed but 20% and 43% low at the slower two. Not yet compared with a measured
-passage or a real lock.
+Status, 27 December 2026. **Experimental.** Checked against canal theory, simple balances and one set of
+[tanker model tests](validation/tanker-canal/README.md), where sinkage was within 7% at three speeds. Not yet
+compared with a measured passage, a measured tide or a real lock.
 
 The vessel is held still while the water, bed and banks move past it. The mesh is fitted to the
 hull. This replaces the earlier approach of pushing a hull through a fixed mesh, which was
@@ -35,6 +34,8 @@ python visualize_vessel.py barge --output barge.mp4
 | `barge-reshaping.json` | Canal section changing over ten years |
 | `lock-salt.json` | Salt water passing a lock, one gate at a time |
 | `lock-sediment.json` | Muddy water filling a chamber |
+| `barge-tide.json` | Barge passage at four stages of a tidal day |
+| `lock-tide.json` | Salt lockage at four stages of a tidal day |
 
 ## What it models
 
@@ -45,9 +46,45 @@ python visualize_vessel.py barge --output barge.mp4
 | Propeller | Thrust and swirl; thrust can follow the hull's own drag |
 | Channel | Flat bed with vertical or sloping banks; vessel can sail off-centre (`full: true`) |
 | Current | `current`: river or tide over the ground, positive when it follows the vessel; not with a lock |
-| Ends | Absorb long surges, which otherwise bounce along the canal |
+| Ends | Hold their water level and act like an endless canal, so waves leave instead of bouncing |
 | Air | Stray jets under the hull are capped; water is never touched |
 | Results | Fall in water level, return current, drag, and shear on bed and banks |
+
+## Tide
+
+Add a `tide` to any case except years of reshaping:
+
+```json
+"tide": {"constituents": [[0.27, 24.84, 0], [0.1, 12.42, 3]], "distance": 8000, "beyond": 20000, "storage": 4, "stages": 4}
+```
+
+A tide lasts hours and a 3D run minutes, so the work is split. `tide.py` works out the water level and current
+at the site through one tidal day, with a quick section-averaged model of the whole canal. The 3D model then
+runs at evenly spaced moments of that day. Each run gets the depth, width and current of its moment.
+
+| Setting | Meaning |
+| --- | --- |
+| `constituents` | Tide at the sea: height above mean, m; period, hours; hour of high water |
+| `record` | Or a gauge: (hour, level) pairs. The app reads a CSV |
+| `distance`, `beyond` | Canal from the sea to the site, and from there to the inland end, m |
+| `inland` | `closed`, or `lake` that holds its level |
+| `storage` | Water surface filled by the tide, side bayous and marsh ponds included, over the canal's own. It largely sets the current |
+| `manning`, `river`, `mean` | Canal roughness, steady flow towards the sea, and mean sea level above still water |
+| `stages`, `begin` | Number of 3D runs, and the hour the tidal day starts |
+| `heading` | `inland` or `seaward`. With a lock, the sea is ahead when heading seaward |
+
+**With a lock**, the canal is shut at the lock, the sea side starts at the level of that moment, and it keeps
+following the tide during the run. A chamber that starts level with the sea follows it too.
+
+`tide_ahead` and `tide_astern`, lists of (seconds, change in level), move either end's level directly.
+
+**Tide limits**
+
+- Results average the stages equally, as if vessels pass at any time.
+- Erosion by the tide alone, between passages, is not included. Neither are wind, rain or marsh flooding above the banks.
+- `storage` is a single number. Fit it to a measured current if you have one.
+- The example tide only matches the range at NOAA's Freshwater Canal Locks gauge (0.64 m between mean higher high and
+  mean lower low water). Its timing and split are made up.
 
 ## Locks and gates
 
@@ -96,7 +133,7 @@ Add `"rise": true` to let the vessel rise, sink and trim with the water.
 - The rising vessel is worked out from smoothed lift, so it lags by about seven seconds. That suits
   filling and squat, not motion in waves, and mooring line forces are not given.
 - The vessel stays on its line. It does not drift or turn.
-- The model ends act like an endless canal: waves leave, and drawing water lowers the pool a little.
+- The model ends act like an endless canal: waves leave, and the pools do not run down.
   A real pool that is short or has side basins will behave differently.
 - No culverts: filling is through the gates, as at many Louisiana sector-gate locks.
 - `lock.dat` gives −(bed depth) for a gate outside the mesh. Water beside the vessel is left out of
@@ -165,10 +202,12 @@ worked out again on the new shape.
 | `bank_top`, `overhang` | Bank height above still water, and the undercut that stands before falling, m |
 | `debris` | Share of fallen soil that stays at the toe |
 
+For layered soil, pore water and quick changes in level, use the [bank stability model](bank-stability.md) instead.
+
 A bank falls when it is undercut too far, or when it is taller than Culmann's critical height. The
 water-level drop from each passage counts against it, because the wet soil briefly loses its support.
 
-- **Not included:** tides, wind waves, storms, plant roots, layered soil, slow drainage, other traffic, and
+- **Not included:** tides (use `tide` without `years`), wind waves, storms, plant roots, layered soil, slow drainage, other traffic, and
   widening above water by waves. Marsh banks often fail in ways this simple check misses.
 - Both banks change alike, and the change is the same all along the canal. It does not work with a lock.
 - Erosion stops at `bed_layer` below the starting bed.
@@ -179,29 +218,16 @@ the waterline is smoothed.
 
 ## Checks so far
 
-**Water fall at the bank**, 59 m barge, 2.7 m draft, in a 45 × 4 m canal. Theory is the
-one-dimensional Schijf balance. The fall is measured from the level just ahead of the barge.
+**Tanker model tests:** sinkage was −4%, +3% and +7% off at three speeds. See the
+[comparison](validation/tanker-canal/README.md).
 
-| Speed | Mesh | Attitude | Solver | Theory | Return current, solver / theory |
-| --- | --- | --- | --- | --- | --- |
-| 1.4 m/s | standard | at rest | 4.1 cm | 4.6 cm | 0.29 / 0.29 m/s |
-| 1.8 m/s | standard | at rest | 8.7 cm | 8.1 cm | 0.36 / 0.40 m/s |
-| 2.2 m/s | standard | at rest | 12.9 cm | 13.3 cm | 0.45 / 0.53 m/s |
-| 2.2 m/s | fine | at rest | 13.2 cm | 13.3 cm | 0.51 / 0.53 m/s |
-| 2.2 m/s | standard | balanced, sinks 10.5 cm | 13.4 cm | 13.3 cm | 0.51 / 0.53 m/s |
-| 2.6 m/s | standard | at rest | 17.3 cm | 21.3 cm | 0.59 / 0.71 m/s |
-| 2.6 m/s | standard | balanced, sinks 17.9 cm | 20.1 cm | 21.3 cm | 0.66 / 0.71 m/s |
+**Water fall at the bank**, 59 m barge, 2.7 m draft, at 2.2 m/s in a 45 × 4 m canal: 11.4 cm below still water,
+against 13.3 cm from one-dimensional Schijf theory. That theory assumes a vessel long compared with the
+canal's width, so some shortfall is expected. The barge sinks 13.0 cm. Earlier versions of this page gave
+closer agreement because they measured from water that the old model ends had wrongly raised ahead of the barge.
 
-Standard is 75,000 cells and fine is 168,000. Drag differs by 6% between them.
-Holding the barge at its resting draft understates the effect near the canal's speed limit
-(3.3 m/s here), so let it sink.
-
-Measured from the undisturbed level instead, the fall at 2.2 m/s is 10.8 cm, because the barge
-raises the water ahead of it by about 2.6 cm.
-
-The 35 m workboat at 3.8 m/s in a 75 m wide sloping channel gave 10.2 cm against 16.4 cm from
-theory, before its position had fully balanced. That theory assumes a vessel long compared with
-the canal's width, so it is expected to overstate the fall there.
+**Tide:** level and current in a closed canal match the exact standing-wave solution within 3%, and steady river flow
+follows Manning's slope within 5%. In the 3D model, a lock chamber followed 0.141 m of a 0.15 m rise at the open end.
 
 **Lock**, 40 × 10 m test chamber with a 0.5 m difference in level:
 
@@ -212,8 +238,7 @@ the canal's width, so it is expected to overstate the fall there.
 | Flow coefficient, gap of 5.3 m | 0.68 |
 | Flow coefficient, gap of 2.7 m (under 5 cells) | 0.46, too low |
 
-These lock figures predate a fix that stopped the chamber floor from being raised by one cell, so
-flow is now somewhat higher. That fault also hid erosion on the chamber bed.
+These lock figures predate two fixes, one of them a chamber floor raised by one cell, so flow is now somewhat higher.
 
 **Full lockage** (`lock-full-cycle.json`): a 20 m boat enters, stops, rises and leaves in one run. It ended
 0.58 m up for a 0.6 m difference in level. A moored barge in a second test ended 0.356 m up for 0.36 m.
@@ -225,9 +250,16 @@ without friction. Expect exchange to be slightly slow. Salt was conserved to wit
 sailing line, then slows as the canal deepens. Width went from 45.0 to 45.4 m. A coarser choice of steps gave
 45.5 m and a section 1 m² larger, out of 162 m². No bank failed in that run.
 
-**Native checks** (`tests/openfoam/validate_vessel.py`): lift matches displaced water within 1%,
-propeller thrust and swirl act the right way, absorbing ends cut a late surge from 7,960 to 580 N,
-and each gate type holds water when shut and passes it when open.
+**Native checks** (`tests/openfoam/validate_vessel.py`): lift matches displaced water within 1%, propeller thrust and
+swirl act the right way, the ends cut a late surge from 9,660 to 225 N, each gate type holds water when shut
+and passes it when open, salt and sediment are conserved, and the tide reaches an open chamber.
+
+## Run time
+
+A run now stops once the hull's lift holds still, starts the vessel near its expected sinkage, skips the old
+start-up stage and takes steps nearly twice as long without a lock. Two of the tanker cases took 31% and 58% less
+time. Lift changed by less than 0.1% with a step 2.5 times longer. Most of the cost is now the number of steps, so a
+coarser `cell` is the main way to go faster. More than two processor cores should help too, but was not timed.
 
 ## Limits
 
@@ -239,6 +271,6 @@ and each gate type holds water when shut and passes it when open.
 
 ## Next
 
-1. Repeat the tanker comparison with a finer mesh and a longer canal ahead.
+1. Repeat the tanker comparison with a finer mesh.
 2. Compare with a measured drawdown record and a measured salt lockage.
 3. Run Freshwater Bayou vessels at observed speeds.

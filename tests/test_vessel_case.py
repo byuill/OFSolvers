@@ -105,7 +105,7 @@ def test_lock_gates_and_levels(tmp_path):
     files, _ = v.case_files(c)
     assert 'type miter; x 20' in files['system/fvOptions']
     assert 'hull' not in files['system/snappyHexMeshDict'].split('geometry')[1].split('castellated')[0]
-    assert 'p_rgh 4905 ' in files['system/setFieldsDict']
+    assert 'p_rgh 4900.09' in files['system/setFieldsDict']
     path.write_text(v.json.dumps({**v.json.loads(v.json.dumps(v.asdict(c)))}))
     assert v.load(path) == c                                        # settings survive saving
     # A closed sector leaf meets its twin at mid-channel and its pivot line at the wall.
