@@ -10,7 +10,7 @@ that program. At each moment of a water-level record it works out:
 1. the water table in the bank, which lags behind the channel (linearised Boussinesq flow);
 2. wear of the bank face, rate = k (stress - critical stress);
 3. the lowest safety factor of a block sliding on a plane, with optional tension crack, over all start heights
-   and angles; and of an undercut block breaking off. Below 1 the block falls and the bank takes its new shape.
+   and angles; of a deep curved slide (Bishop's simplified method); and of an undercut block breaking off. Below 1 the block falls and the bank takes its new shape.
 
 Safety factor of a plane at angle b (sums over soil layers, forces per metre of bank):
 
@@ -78,6 +78,8 @@ class Bank:
     root_depth: float = .5
     surcharge: float = 0.            # load on the bank top, kPa
     manning: float = .025            # turns current into stress when the record has no stress
+    curved: bool = True              # also search deep curved slides, which pass below the toe in soft ground
+    firm: float = 5.                 # depth of the lowest soil below the bed before firm ground, m
     erosion: bool = True             # wear the face down
     failures: bool = True            # let failed blocks fall away; otherwise only report the safety factor
 
@@ -86,7 +88,7 @@ class Bank:
         require(len(self.face) > 1 and all(b > a for a, b in zip(z, z[1:])), 'Bank points must rise from the toe to the top')
         require(self.soils, 'Give at least one soil layer')
         require(self.far > 1 and self.conductivity > 0 and 0 < self.drainable < 1 and self.manning > 0, 'Check the water table distance, conductivity, drainable share and roughness')
-        require(min(self.suction, self.crack, self.roots, self.root_depth, self.surcharge) >= 0, 'Suction, crack, roots and load cannot be negative')
+        require(min(self.firm, self.suction, self.crack, self.roots, self.root_depth, self.surcharge) >= 0, 'Suction, crack, roots, load and depth to firm ground cannot be negative')
         require(self.crack < .9 * (z[-1] - z[0]), 'The tension crack is as deep as the bank')
 
 
@@ -139,6 +141,9 @@ class Section:
         self.tan = pick(lambda s: math.tan(math.radians(s.friction)), self.layer)
         self.tan_b = pick(lambda s: math.tan(math.radians(s.suction_angle)), self.layer)
         self.critical, self.rate = pick(lambda s: s.critical, node), pick(lambda s: s.rate, node)
+        # Soil weight above any depth, and strength by height, with the lowest layer going on down
+        deep = self.z[0] - b.firm - 1.
+        self.load_z = np.r_[deep, self.z]; self.load = np.r_[-self.weight[0] * (self.z[0] - deep), 0., np.cumsum(self.weight) * self.dz]
         # Water table on points that crowd towards the face, where it moves fastest
         self.inland = np.r_[0., np.geomspace(.02, b.far, 45)]
         self.table = None
@@ -221,6 +226,79 @@ class Section:
                 best = (float(g[a, k]), int(near[a]), float(turn[k]), float(area[a, k]))
         return best
 
+    # -------------------------------------------------------- safety of a curved slide
+
+    def curve(self, level, out, back, bulge, slices=36, rounds=12):
+        """Bishop's simplified safety factor of circles, and their area.
+
+        `out` is where the circle comes out: a height on the face, or below the toe, minus the distance out along
+        the bed. `back` is how far behind the bank top it starts, and `bulge` its depth over its chord."""
+        b, z = self.bank, self.z; low, top = z[0], z[-1]
+        out, back, bulge = (np.asarray(q, float) for q in np.broadcast_arrays(out, back, bulge))
+        z1 = np.maximum(out, low); y1 = np.where(out >= low, np.interp(z1, z, self.y), self.y[0] - (low - out)); y2 = self.y[-1] + back
+        chord = np.hypot(y2 - y1, top - z1); sag = bulge * chord
+        radius = (chord ** 2 / 4 + sag ** 2) / (2 * sag); off = radius - sag
+        yc = (y1 + y2) / 2 - off * (top - z1) / chord; zc = (z1 + top) / 2 + off * (y2 - y1) / chord
+        edge = y1[..., None] + (y2 - y1)[..., None] * np.linspace(0, 1, slices + 1); y = (edge[..., 1:] + edge[..., :-1]) / 2; wide = np.diff(edge, axis=-1)
+        yc_, zc_, r_ = yc[..., None], zc[..., None], radius[..., None]
+        base = zc_ - np.sqrt(np.maximum(r_ ** 2 - (y - yc_) ** 2, 0.))
+        # Ground: the bed, then the highest part of the face over each y (an undercut counts as filled), then the top
+        crest = np.maximum.accumulate(self.y); step = crest + np.arange(len(z)) * 1e-9
+        ground = np.where(y < step[0], low, np.interp(y, step, z)); solid = np.interp(ground, self.load_z, self.load) - np.interp(base, self.load_z, self.load)
+        water = WATER * np.maximum(level - ground, 0.)
+        down = (solid + water + b.surcharge * (y > self.y[-1])) * wide
+        arm = y - yc_; sin = arm / r_; cos = (zc_ - base) / r_
+        drive = (down * arm).sum(-1)
+        # Channel water also pushes the face sideways, into the bank
+        press = WATER * np.maximum(level - self.mid, 0.) * self.dz * (self.mid > z1[..., None])
+        drive = drive + (press * (self.mid - zc_)).sum(-1)
+        row = np.clip(((base - low) / self.dz).astype(int), 0, len(self.mid) - 1)
+        whole = base < top - b.crack
+        pore = WATER * (np.where(y < self.y[0], level, self.head(y)) - base)
+        glue = np.where(whole, self.cohesion[row] + np.minimum(np.maximum(-pore, 0.), b.suction) * self.tan_b[row], 0.) * wide
+        rub = np.where(whole, np.maximum(down - np.maximum(pore, 0.) * wide, 0.) * self.tan[row], 0.); tan = np.where(whole, self.tan[row], 0.)
+        ok = (zc >= top) & (sag > 1e-6) & (np.where(ground - base < -1e-6, 1, 0).sum(-1) == 0) & (zc - radius >= low - b.firm) & (drive > 1e-9)
+        f = np.full(yc.shape, 1.5)
+        with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+            for _ in range(rounds):
+                m = cos + sin * tan / f[..., None]
+                f = np.clip(((glue + rub) / np.maximum(m, .1)).sum(-1) * radius / np.where(drive > 1e-9, drive, 1.), .02, 1e3)
+            ok &= m.min(-1) > .2                                    # beyond this the method itself breaks down
+        return np.where(ok, f, np.inf), ((ground - base) * wide).sum(-1)
+
+    def weakest_curve(self, level, under=True):
+        """Lowest over exits, starts and bulges, closing in on the five best: (factor, (out, back, bulge), area).
+        Without `under`, only circles that come out on the face, not in the bed."""
+        low, tall = self.z[0], self.z[-1] - self.z[0]; best = (np.inf, None, 0.)
+        outs = low + tall * np.r_[-2., -1.3, -.8, -.4, -.15, 0., .06, .12, .2, .28, .36, .44, .52, .6, .68, .76, .84]
+        change = self.z[np.where(np.diff(self.layer))[0] + 1]; outs = np.unique(np.r_[outs, change, change + self.dz])   # slides often come out where the soil changes
+        outs = outs if under else outs[outs >= low]; backs = tall * np.array([.04, .08, .14, .22, .35, .55, .8, 1.2, 1.8, 2.6]); bulges = np.array([.03, .08, .14, .2, .27, .35, .43])
+
+        def search(o, k, g, **fine):
+            f, area = self.curve(level, o[:, None, None], k[None, :, None], g[None, None, :], **fine)
+            return np.where(area > .01 * tall ** 2, f, np.inf), area
+        f, _ = search(outs, backs, bulges, slices=16, rounds=5); tried = []
+        for flat in np.argsort(f, axis=None)[:200]:
+            i, j, k = np.unravel_index(flat, f.shape)
+            if not np.isfinite(f[i, j, k]) or len(tried) == 5:
+                break
+            if any(abs(i - a) + abs(j - c) + abs(k - d) < 3 for a, c, d in tried):
+                continue
+            tried.append((i, j, k)); at = np.array([outs[i], backs[j], bulges[k]]); reach = np.array([(.06 if outs[i] >= low else .2) * tall, .3 * backs[j], .035])
+            for _ in range(9):
+                near = np.linspace(-1, 1, 3)
+                o, q, g = at[0] + reach[0] * near, np.maximum(at[1] + reach[1] * near, .02 * tall), np.clip(at[2] + reach[2] * near, .01, .5)
+                o = np.clip(o, -np.inf if under else low, low + .9 * tall); e, area = search(o, q, g); a, c, d = np.unravel_index(np.argmin(e), e.shape); at = np.array([o[a], q[c], g[d]]); reach = reach * .62
+                if e[a, c, d] < best[0]:
+                    best = (float(e[a, c, d]), tuple(map(float, at)), float(area[a, c, d]))
+        return best
+
+    def circle(self, shape):
+        out, back, bulge = shape; low, top = self.z[0], self.z[-1]
+        z1 = max(out, low); y1 = float(np.interp(z1, self.z, self.y)) if out >= low else self.y[0] - (low - out); y2 = self.y[-1] + back
+        chord = math.hypot(y2 - y1, top - z1); sag = bulge * chord; radius = (chord ** 2 / 4 + sag ** 2) / (2 * sag); off = radius - sag
+        return y1, y2, (y1 + y2) / 2 - off * (top - z1) / chord, (z1 + top) / 2 + off * (y2 - y1) / chord, radius
+
     def weakest_overhang(self, level):
         """An undercut block shearing off along an upright plane: (factor, row, area)."""
         face, best = (self.y[1:] + self.y[:-1]) / 2, (np.inf, 0, 0.)
@@ -236,24 +314,33 @@ class Section:
                 best = (float(f), int(j), float(hang.sum() * self.dz))
         return best
 
-    def weakest(self, level):
-        s, o = self.weakest_slide(level), self.weakest_overhang(level)
-        if o[0] < s[0]:
-            return dict(factor=o[0], kind='overhang', row=o[1], angle=math.pi / 2, area=o[2])
-        return dict(factor=s[0], kind='slide', row=s[1], angle=s[2], area=s[3])
+    def weakest(self, level, under=True):
+        f, row, angle, area = self.weakest_slide(level); found = [dict(factor=f, kind='slide', row=row, angle=angle, area=area)]
+        f, row, area = self.weakest_overhang(level); found.append(dict(factor=f, kind='overhang', row=row, angle=math.pi / 2, area=area))
+        if self.bank.curved:
+            f, shape, area = self.weakest_curve(level, under)
+            if shape:
+                found.append(dict(factor=f, kind='curve', row=0, angle=0., shape=shape, area=area, under=bool(shape[0] < self.z[0] - .01 * (self.z[-1] - self.z[0]))))
+        return min(found, key=lambda q: q['factor'])
 
     def drop(self, fall):
         """Take the failed block away. Returns its area, m2."""
         j, old = fall['row'], self.y.copy()
         if fall['kind'] == 'overhang':
             self.y[j:] = np.maximum(self.y[j:], self.y[j])
+        elif fall['kind'] == 'curve':
+            y1, _, yc, zc, radius = self.circle(fall['shape']); on = self.z >= max(fall['shape'][0], self.z[0])
+            self.y = np.where(on, np.maximum(self.y, yc + np.sqrt(np.maximum(radius ** 2 - (self.z - zc) ** 2, 0.))), self.y)
         else:
             up = np.minimum(self.z[j:], self.z[-1] - self.bank.crack) - self.z[j]
             self.y[j:] = np.maximum(self.y[j:], self.y[j] + up / math.tan(fall['angle']))
         return float((self.y - old).sum() * self.dz)
 
     def plane(self, fall):
-        """(y, z) of the plane for drawing."""
+        """(y, z) of the failure surface for drawing."""
+        if fall['kind'] == 'curve':
+            y1, y2, yc, zc, radius = self.circle(fall['shape']); y = np.linspace(y1, y2, 30)
+            return [(float(a), float(zc - math.sqrt(max(radius ** 2 - (a - yc) ** 2, 0.)))) for a in y]
         z0, zc = self.z[fall['row']], self.z[-1] - (self.bank.crack if fall['kind'] == 'slide' else 0)
         y1 = self.y[fall['row']] + ((zc - z0) / math.tan(fall['angle']) if fall['kind'] == 'slide' else 0)
         return [(float(self.y[fall['row']]), float(z0)), (float(y1), float(zc)), (float(y1), float(self.z[-1]))]
@@ -298,6 +385,7 @@ def simulate(bank, record, repeats=1, each=1., frames=120, progress=None):
 
     weak = s.weakest(record.level[0]); note(0., record.level[0], weak); shot(0., record.level[0], weak)
     checked = (record.level[0], s.table.copy(), s.y.copy())
+    sunk = False                                                    # a slide under the bed is under way
     if weak['factor'] < 1:
         falls.append(dict(time=0., factor=weak['factor'], kind=weak['kind'], area=0., level=float(record.level[0]), at_start=True))
     for n in range(total):
@@ -305,7 +393,7 @@ def simulate(bank, record, repeats=1, each=1., frames=120, progress=None):
         s.seep(level, dt)
         if bank.erosion:
             before = s.y; eroded += s.wear((stress[i] + stress[i + 1]) / 2, dt * each); fastest = max(fastest, float((s.y - before).max()))
-        moved = abs(level - checked[0]) > .002 or abs(s.table - checked[1]).max() > .005 or abs(s.y - checked[2]).max() > .001
+        moved = abs(level - checked[0]) > .01 or abs(s.table - checked[1]).max() > .02 or abs(s.y - checked[2]).max() > .002
         if moved or n == total - 1:
             weak = s.weakest(level); checked = (level, s.table.copy(), s.y.copy())
             lowest = weak
@@ -314,7 +402,13 @@ def simulate(bank, record, repeats=1, each=1., frames=120, progress=None):
             if bank.failures:
                 for _ in range(30):
                     if weak['factor'] >= 1:
-                        break
+                        sunk = False; break
+                    if weak.get('under'):                           # it lifts the bed and slumps, a shape this model cannot draw
+                        if not sunk:
+                            shot(now, level, weak); falls.append(dict(time=now, factor=weak['factor'], kind='under', area=0., level=float(level)))
+                        sunk = True; weak = s.weakest(level, under=False)
+                        if weak['factor'] >= 1:
+                            break
                     shot(now, level, weak)
                     area = s.drop(weak); fallen += area
                     falls.append(dict(time=now, factor=weak['factor'], kind=weak['kind'], area=area, level=float(level)))
@@ -558,15 +652,17 @@ def spell(seconds):
 
 def summary(r):
     h, w = r['history'], r['worst']; lines = []
-    shape = 'sliding block' if w['kind'] == 'slide' else 'undercut block'
+    shape = {'slide': 'sliding block', 'curve': 'deep curved slide', 'overhang': 'undercut block'}[w['kind']]
     if w['factor'] > 90:
         lines.append('No block could fail on this bank.')
     else:
         lines.append(f"Lowest safety factor {w['factor']:.2f} ({shape}, {w['area']:.2f} m² per metre of bank), {spell(w['time'])} in, with the water at {w['level']:+.2f} m."
                      + (' Below 1 the bank fails.' if w['factor'] < 1 else ' It is above 1, so the bank stands; designers usually ask for 1.3 to 1.5.' if w['factor'] < 1.3 else ''))
-    falls = [f for f in r['falls'] if not f.get('at_start')]
+    under = [f for f in r['falls'] if f['kind'] == 'under']; falls = [f for f in r['falls'] if not f.get('at_start') and f['kind'] != 'under']
     if any(f.get('at_start') for f in r['falls']):
         lines.append('The bank is unstable before anything happens, so check its shape and soil strength.')
+    if under:
+        lines.append(f"A deep slide under the bed starts {spell(under[0]['time'])} in. The bank is not redrawn for it, so what follows is less certain.")
     if falls:
         lines.append(f"{len(falls)} block{'s fall' if len(falls) > 1 else ' falls'}, the first {spell(falls[0]['time'])} in; {h['fallen'][-1]:.2f} m² in all.")
     lines.append(f"The water wears away {h['eroded'][-1]:.3g} m² and the bank top moves back {h['top'][-1]:.2f} m.")
@@ -596,7 +692,7 @@ def draw_section(ax, bank, z, y, level=None, plane=(), table=None, inland=None, 
     if table is not None:
         face = np.interp(np.clip(table[0], z[0], z[-1]), z, y); ax.plot(face + np.asarray(inland), np.minimum(table, z[-1]), color='#1f6fb2', lw=1.2, ls='--', label='Water table')
     if len(plane):
-        ax.plot(*np.array(plane).T, color='#d9691e', lw=2, label='Weakest plane')
+        ax.plot(*np.array(plane).T, color='#d9691e', lw=2, label='Weakest surface')
     ax.set(xlim=(left, right), ylim=(low, z[-1] + .15 * (z[-1] - z[0])), xlabel='m from the canal centre', ylabel='m'); ax.set_aspect('equal', adjustable='box')
     ax.legend(frameon=False, fontsize=7, loc='upper left', bbox_to_anchor=(1.01, 1))
 

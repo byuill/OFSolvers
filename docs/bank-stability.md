@@ -21,7 +21,7 @@ python bank_stability.py movie bank-results bank.mp4
    A vessel's drop in level is far too quick for clay to drain, so the bank briefly loses its support.
 2. **Wear.** The face wears where the stress is above the soil's critical value: rate = k (stress − critical).
    With `erodibility` 0, k comes from the USDA relation k = 1.62 τc^−0.838, in cm³/N s.
-3. **Safety factor.** The lowest value over all sliding planes, by start height and angle, and over undercut blocks.
+3. **Safety factor.** The lowest value over straight sliding planes, deep curved slides (Bishop's simplified method) and undercut blocks.
    It counts cohesion, friction, pore water, suction, the push of the channel water, roots, a tension crack and
    a load on top.
 4. **Falls.** Below 1 the block falls, the face takes its new shape, and the search starts again.
@@ -49,24 +49,28 @@ water table or the safety factor. For example, 30 plays of a tidal day with `eac
 | Critical height of dry upright and sloping banks (Culmann) | within 1% |
 | Published one-layer safety factor equation, with different levels in bank and channel | within 0.2% |
 | Fully drowned bank against its weight in water | within 1% |
+| Curved slides against Taylor's stability numbers | within 1% with no friction; up to 3% low at 45–60°, up to 9% low on steep banks with friction |
+| Curved slide on the 2:1 ACADS test slope (published answer 1.00) | 0.98 |
 | Undercut block | within 2% |
-| Quick search for the weakest plane against trying them all | within 1% |
+| Quick search against trying them all | within 1% for planes, 2% for curves |
 | Water table under a daily tide, fading inland | within 6% |
 | Wear of upright and sloping faces | within 1% |
 
 ## Example: tide and barges together
 
 `tutorials/vesselWake/barge-tide.json` gives a tidal day with four 3D barge passages. With ten barges a day, the canal's own 1 in 2.5
-bank had a safety factor of at least 4.3. A much steeper bank of the same soft soil went from about 1.8 at the start to a low of
-1.35, when a barge passed at low water. Each passage took about 0.1 to 0.2 off the safety factor for a minute. The steep bank used
+bank had a lowest safety factor of 1.8. A much steeper bank of the same soft soil swung between about 1.2 and 1.7 with the tide,
+and dropped to 1.02 as a barge passed at low water. Straight planes alone would have said 1.35. The steep bank used
 stresses from the gentler canal, so treat it as an illustration.
 
 ## Limits
 
 - **Soil values decide the answer.** Strengths offered are medians from a USDA report. Critical stresses and the marsh soil
   are placeholders. Test your site before using results for a decision.
-- Failure planes are straight. Deep curved slides, common in soft clay and marsh, are not searched for, so a
-  safety factor above 1 does not rule them out.
+- Curved slides are parts of circles. A thin weak layer can guide a slide along another shape, which is not searched for.
+- A slide that passes under the bed is reported, but the bank is not redrawn for it. Results after that are less certain.
+- `firm` sets how deep curved slides can go below the bed. In soft ground it can change the answer a lot.
+- Turning `curved` off leaves straight planes only, as in BSTEM. In the checks above, that gave safety factors 4 to 36% too high.
 - Pore pressure does not react to the quick change in load during a fast drop in level. That is usually cautious.
 - Fallen soil is taken away at once. In reality it can protect the toe for a while.
 - The bed does not change. Seepage does not carry soil. Waves are only those in the flow run.

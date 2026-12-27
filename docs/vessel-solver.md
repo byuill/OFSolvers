@@ -1,7 +1,7 @@
 # Vessel wake solver, with locks, sediment and bed change
 
 Status, 27 December 2026. **Experimental.** Checked against canal theory, simple balances and one set of
-[tanker model tests](validation/tanker-canal/README.md), where sinkage was within 7% at three speeds. Not yet
+[tanker model tests](validation/tanker-canal/README.md), where sinkage was within 8% at three speeds. Not yet
 compared with a measured passage, a measured tide or a real lock.
 
 The vessel is held still while the water, bed and banks move past it. The mesh is fitted to the
@@ -218,12 +218,12 @@ the waterline is smoothed.
 
 ## Checks so far
 
-**Tanker model tests:** sinkage was −4%, +3% and +7% off at three speeds. See the
+**Tanker model tests:** sinkage was −2%, +4% and +8% off at three speeds. See the
 [comparison](validation/tanker-canal/README.md).
 
-**Water fall at the bank**, 59 m barge, 2.7 m draft, at 2.2 m/s in a 45 × 4 m canal: 11.4 cm below still water,
+**Water fall at the bank**, 59 m barge, 2.7 m draft, at 2.2 m/s in a 45 × 4 m canal: 11.7 cm below still water,
 against 13.3 cm from one-dimensional Schijf theory. That theory assumes a vessel long compared with the
-canal's width, so some shortfall is expected. The barge sinks 13.0 cm. Earlier versions of this page gave
+canal's width, so some shortfall is expected. The barge sinks 12.8 cm. Earlier versions of this page gave
 closer agreement because they measured from water that the old model ends had wrongly raised ahead of the barge.
 
 **Tide:** level and current in a closed canal match the exact standing-wave solution within 3%, and steady river flow
@@ -256,10 +256,26 @@ and passes it when open, salt and sediment are conserved, and the tide reaches a
 
 ## Run time
 
-A run now stops once the hull's lift holds still, starts the vessel near its expected sinkage, skips the old
-start-up stage and takes steps nearly twice as long without a lock. Two of the tanker cases took 31% and 58% less
-time. Lift changed by less than 0.1% with a step 2.5 times longer. Most of the cost is now the number of steps, so a
-coarser `cell` is the main way to go faster. More than two processor cores should help too, but was not timed.
+Total solver-run time on two cores, for the same cases:
+
+| Case | Before 27 December | Now |
+| --- | --- | --- |
+| Tanker, slowest speed | 814 s | 135 s |
+| Tanker, middle speed | 1,578 s | 266 s |
+| Barge | not timed | 115 s |
+| Barge through a tidal day, four stages | 30 min or more | 11 min |
+
+The tidal "before" figure is from earlier the same day. What changed:
+
+- **Gradual start.** The vessel now gets up to speed smoothly over about three hull lengths of long-wave travel. A sudden start left the
+  tanker's canal sloshing, which moved its sinkage by about 20 cm for minutes. Now that is about 2 cm.
+- **Longer steps** without a lock or sediment. Sinkage changed by about 1% or less in like-for-like runs.
+- **Shorter canal**: 1 hull length ahead and 1.3 astern. Sinkage changed by 0.3%. Going shorter still moved the
+  water fall at the bank by 7%, so avoid that.
+- **Better first guesses.** Each tidal stage starts from the sinkage of the one before.
+
+A tidal run that is interrupted carries on from its last finished stage if the settings are the same. Lock and
+sediment runs keep the shorter steps, so they are no faster.
 
 ## Limits
 

@@ -10,7 +10,7 @@ import bank_stability as b
 
 
 def upright(height, soil, **more):
-    return b.Bank(face=((0., 0.), (0., height)), soils=(soil,), **{'water_table': -50., 'suction': 0., **more})
+    return b.Bank(face=((0., 0.), (0., height)), soils=(soil,), **{'water_table': -50., 'suction': 0., 'curved': False, **more})
 
 
 def section(bank, level, table=None):
@@ -32,7 +32,7 @@ def test_dry_upright_bank_fails_at_culmanns_height(friction):
 def test_sloping_bank_matches_culmann():
     slope, phi = math.radians(60), math.radians(20)
     height = 4 * 10 * math.sin(slope) * math.cos(phi) / (18 * (1 - math.cos(slope - phi)))
-    bank = b.Bank(face=((0., 0.), (height / math.tan(slope), height)), soils=(b.Soil(cohesion=10., friction=20., weight=18.),), water_table=-50., suction=0.)
+    bank = b.Bank(face=((0., 0.), (height / math.tan(slope), height)), soils=(b.Soil(cohesion=10., friction=20., weight=18.),), water_table=-50., suction=0., curved=False)
     assert section(bank, -50.).weakest(-50.)['factor'] == pytest.approx(1., abs=.01)
 
 
@@ -157,3 +157,42 @@ def test_tidal_day_with_passages(tmp_path, monkeypatch):
     tide = np.interp(r.time / 3600, hours, .3 * np.cos(hours / 4)); drop = tide - r.level
     assert sorted(used) == ['stage1', 'stage2'] and drop.max() == pytest.approx(.2, abs=.002) and ((drop[1:] > .199) & (drop[:-1] <= .199)).sum() == 4
     s = r.on(np.array([-2.]), .025, -4.)[:, 0]; assert s.max() == pytest.approx(3.) and 0 < s.min() < .5
+
+
+@pytest.mark.parametrize('slope, friction, number, cautious', [(90, 0, .261, .01), (75, 0, .219, .01), (60, 0, .191, .01), (60, 15, .116, .03), (60, 25, .079, .02), (45, 25, .044, .02), (90, 25, .166, .1)])
+def test_curved_slide_matches_taylors_stability_numbers(slope, friction, number, cautious):
+    soil = b.Soil(cohesion=number * 18 * 5, friction=friction, weight=18.)
+    bank = b.Bank(face=((0., 0.), (5 / math.tan(math.radians(slope)), 5.)), soils=(soil,), water_table=-50., suction=0., firm=8.)
+    s = section(bank, -50.); f, _, _ = s.weakest_curve(-50.)
+    assert 1 - cautious <= f <= 1.01 and s.weakest(-50.)['kind'] == 'curve' and f < s.weakest_slide(-50.)[0]
+
+
+def test_drowned_curved_slide_acts_with_its_weight_in_water():
+    bank = b.Bank(face=((0., 0.), (4., 4.)), soils=(b.Soil(cohesion=4., friction=22., weight=18.),), water_table=9., suction=0.)
+    dry = b.Section(replace(bank, soils=(replace(bank.soils[0], weight=9.81 + 1e-9),), water_table=-50.)); dry.start_water(-50.); dry.load = dry.load * (18 - 9.81) / 9.81
+    shape = (np.array([0., 1., -1.]), np.array([1., 1.5, 2.]), np.array([.15, .2, .25]))
+    for level in (4., 9.):                                          # just drowned, and deep under
+        wet = section(bank, level, level).curve(level, *shape)[0]
+        assert np.allclose(wet, dry.curve(-50., *shape)[0], rtol=.02)
+
+
+def test_curved_slide_falls_and_stops_at_firm_ground():
+    soft = b.Bank(face=((0., 0.), (8., 4.)), soils=(b.Soil(cohesion=10., friction=0., weight=16.),), water_table=0., suction=0., firm=10.)
+    s = section(soft, 0.); deep = s.weakest_curve(0.)
+    assert deep[0] < 1 and deep[1][0] < 0                           # comes out in the bed
+    shallow = section(replace(soft, firm=.2), 0.).weakest_curve(0.); assert shallow[0] > deep[0]
+    r = b.simulate(soft, b.Record([0., 60., 120.], [.5, .1, 0.]))
+    assert [f['kind'] for f in r['falls']].count('under') == 1 and r['history']['fallen'][-1] == 0 and 'under the bed' in b.summary(r)
+    toe = section(b.Bank(face=((0., 0.), (2., 4.)), soils=(b.Soil(cohesion=7., friction=15., weight=18.),), water_table=0., suction=0., firm=0.), 0.)
+    w = toe.weakest(0.); before = toe.y.copy(); area = toe.drop(w)
+    assert w['kind'] == 'curve' and w['factor'] < 1 and not w['under'] and area == pytest.approx(w['area'], rel=.05) and (toe.y >= before).all() and toe.weakest(0.)['factor'] > w['factor']
+
+
+def test_quick_curved_search_matches_a_dense_one():
+    marsh = replace(b.SOILS['Soft marsh (placeholder)'], thickness=1.5)
+    for run, level in ((2.3, -.4), (11.5, .1), (11.5, -.4)):
+        bank = b.Bank(face=((20., -4.), (20. + run, .6)), soils=(marsh, b.SOILS['Clay'])); s = section(bank, level); s.table[1:] = .1; least = np.inf
+        for out in np.r_[np.linspace(-9, -4, 8), np.linspace(-3.95, .2, 40), -.9]:
+            f, area = s.curve(level, out, 4.6 * np.geomspace(.03, 2.6, 30)[:, None], np.linspace(.02, .48, 30)[None])
+            least = min(least, np.where(area > .01 * 4.6 ** 2, f, np.inf).min())
+        assert s.weakest_curve(level)[0] <= 1.02 * least

@@ -104,6 +104,33 @@ def test_tide_round_trip_and_limits():
 
 
 def test_older_files_and_steps():
-    assert v.from_dict({'iterations': 500}).time_step == pytest.approx(.15 * 1. / 1.8)
+    assert v.from_dict({'iterations': 500}).time_step == pytest.approx(.3 * 1. / 1.8)
     assert lock_case().time_step == pytest.approx(.08 / .5)
     assert v.first_guess(v.Case()) == pytest.approx(.9 * v.Case().theory()['drawdown']) and v.first_guess(v.Case(attitudes=1)) == 0
+
+
+def test_towed_vessel_starts_gently_and_locks_do_not(tmp_path):
+    case = v.Case(current=.2, speed=2., ); files, _ = v.case_files(case)
+    for name in ('0/U', 'system/fvOptions'):
+        f = tmp_path / name; f.parent.mkdir(exist_ok=True); f.write_text(files['0.orig/U'] if name == '0/U' else v.options(case, 0.))
+    v.run_up(case, tmp_path); u, o = (tmp_path / '0/U').read_text(), (tmp_path / 'system/fvOptions').read_text()
+    assert 'internalField uniform (0 0 0)' in u and '(0 (-0.2 0 0))' in u and f'({case.warm_up:.6g} (-2.2 0 0))' in u
+    assert o.count('speeds (') == 3 and 'vesselFrame' in o            # both ends and the frame
+    assert lock_case().warm_up == 0 and case.warm_up == pytest.approx(3 * case.hull.length / math.sqrt(9.81 * case.depth), rel=.01)
+
+
+def test_tidal_run_carries_on_where_it_stopped(tmp_path, monkeypatch):
+    ran, broken = [], [True]
+    def run(case, folder, gain=1., start=None, previous=None):
+        if case.tide:
+            return v.run_tide(case, folder)
+        if len(ran) == 2 and broken and broken.pop():
+            raise RuntimeError('stopped')
+        ran.append((folder.name, start)); return [dict(sinkage=.1, trim=0., step=(.01, .001))]
+    monkeypatch.setattr(v, 'run', run); monkeypatch.setattr(v, 'stage_result', lambda *a: dict(sinkage=.11))
+    case = v.Case(tide=t.Tide(**GENTLE))
+    with pytest.raises(RuntimeError):
+        v.run_tide(case, tmp_path)
+    assert len(v.run_tide(case, tmp_path)) == 4 and [n for n, _ in ran] == ['stage1', 'stage2', 'stage3', 'stage4']
+    assert ran[0][1] is None and ran[1][1] == pytest.approx((.11, .001))
+    v.run_tide(replace(case, speed=1.5), tmp_path); assert len(ran) == 8   # new settings start again

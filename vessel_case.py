@@ -181,8 +181,8 @@ class Case:
     propeller: object = None
     full: bool = False               # model both sides
     offset: float = 0.               # sailing line from the centreline, full models only
-    ahead: float = 1.5               # clear water ahead of the bow, hull lengths
-    astern: float = 2.
+    ahead: float = 1.                # clear water ahead of the bow, hull lengths
+    astern: float = 1.3
     cell: float = 1.                 # along the hull, m
     cell_y: float = .5
     cell_z: float = .1               # at the water surface
@@ -191,7 +191,7 @@ class Case:
     settle: float = 0.               # longest run, s, 0 = two crossings by a long wave; stops sooner once the hull forces hold still
     attitudes: int = 5               # sinkage and trim corrections
     courant: float = 30.             # real-time stage; only stray air cells get near this, see step
-    step: float = 0.                 # largest time step, as cells travelled at vessel speed; 0 = .15, or .08 with a lock
+    step: float = 0.                 # largest time step, as cells travelled at vessel speed; 0 = .3, or .08 with a lock
     air_speed: float = 6.            # limit on spurious air jets, times the vessel speed
     processors: int = 2
     lock: object = None              # a Lock inside the domain
@@ -276,8 +276,13 @@ class Case:
         return self.speed + self.current
 
     @property
+    def warm_up(self):
+        """Time to reach speed, s: about that of a long wave running three hull lengths."""
+        return 0. if self.lock or self.speed == 0 else float(f'{3 * self.hull.length / math.sqrt(9.81 * self.depth):.3g}')
+
+    @property
     def time_step(self):
-        return (self.step or (.08 if self.lock else .15)) * self.cell / max(self.top_speed, .5)
+        return (self.step or (.08 if self.lock else .3)) * self.cell / max(self.top_speed, .5)
 
     @property
     def celerity(self):
@@ -615,7 +620,7 @@ def settled(case):
     """When a towed vessel's lift counts as steady, for the monitor."""
     v, f = hull_surface(case.hull)
     share, whole = 1 if case.full else .5, case.duration
-    return f' settle {{ window {.1 * whole:.6g}; windows 3; earliest {.5 * whole:.6g}; tolerance {share * .001 * case.hull.draft * stiffness(v[f])[0]:.6g}; }}'
+    return f' settle {{ window {.1 * whole:.6g}; windows 3; earliest {case.warm_up + .3 * whole:.6g}; tolerance {share * .001 * case.hull.draft * stiffness(v[f])[0]:.6g}; }}'
 
 
 def options(case, sinkage):
@@ -963,11 +968,27 @@ def build(case, folder, sinkage=0., trim=0., previous=None):
     return folder
 
 
-def set_clock(case, folder, duration):
+def run_up(case, folder):
+    """Bring a towed vessel smoothly up to speed from rest. A sudden start leaves the canal sloshing for minutes."""
+    T, V = case.warm_up, case.speed
+    if not T:
+        return
+    share = lambda q: (1 - math.cos(math.pi * q)) / 2
+    points = [(T * i / 12, V * share(i / 12)) for i in range(13)]; table = 'speeds (' + ' '.join(f'({t:.6g} {v:.6g})' for t, v in points) + ');'
+    f = folder / 'system/fvOptions'; text = f.read_text()
+    text = text.replace(f'velocity ({-V} 0 0); ', f'velocity ({-V} 0 0); {table} ') + f'\nframe {{ type vesselFrame; active yes; selectionMode all; {table} }}\n'
+    f.write_text(text)
+    walls = ' '.join(f'({t:.6g} ({-v - case.current:.6g} 0 0))' for t, v in points)
+    f = folder / '0/U'; text = f.read_text(); old = f'type translatingWallVelocity; U ({-case.ground_speed} 0 0);'
+    require(old in text and f'internalField uniform ({-V} 0 0)' in text, 'The start fields are not as expected')
+    f.write_text(text.replace(old, f'type uniformFixedValue; uniformValue table ({walls});').replace(f'internalField uniform ({-V} 0 0)', 'internalField uniform (0 0 0)'))
+
+
+def set_clock(case, folder, duration, surface=2.5):
     control = folder / 'system/controlDict'
     text = control.read_text()
     text = text[:text.index('startFrom')] + f'''startFrom latestTime; startTime 0; stopAt endTime; endTime {duration:g}; deltaT 0.002;
-adjustTimeStep yes; maxCo {case.courant}; maxAlphaCo 1; maxDeltaT {case.time_step:.4g}; writeControl adjustableRunTime; writeInterval {case.lock.frames if case.lock and case.lock.frames else duration:g};
+adjustTimeStep yes; maxCo {case.courant}; maxAlphaCo {surface}; maxDeltaT {case.time_step:.4g}; writeControl adjustableRunTime; writeInterval {case.lock.frames if case.lock and case.lock.frames else duration:g};
 purgeWrite {0 if case.lock else 2}; writeFormat binary; writePrecision 8; timeFormat general; timePrecision 9; runTimeModifiable yes;
 '''
     control.write_text(text)
@@ -976,7 +997,7 @@ purgeWrite {0 if case.lock else 2}; writeFormat binary; writePrecision 8; timeFo
 def solve(case, folder, duration, solver='interFoam', whole=False):
     """Run for `duration`, or until the hull forces hold still unless `whole`."""
     sh(['decomposePar', '-force'], folder, 'log.decomposePar')
-    set_clock(case, folder, duration)
+    set_clock(case, folder, duration, 1 if case.lock or solver != 'interFoam' else 2.5)
     if whole:
         f = folder / 'system/fvOptions'; f.write_text(re.sub(r' settle \{[^}]*\}', '', f.read_text()))
     sh(mpi(case, [solver]), folder, f'log.{solver}')
@@ -1240,13 +1261,24 @@ def at_stage(plain, t, day, stage):
 def run_tide(case, folder):
     """Run every stage of the tidal day and average them."""
     folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'case.json').write_text(json.dumps(asdict(case), indent=1) + '\n')
-    day, cases = tidal_stages(case); done = []
+    text, done, start = json.dumps(asdict(case), indent=1) + '\n', [], None
+    if (folder / 'tide.json').is_file() and (folder / 'case.json').is_file() and (folder / 'case.json').read_text() == text:
+        done = json.loads((folder / 'tide.json').read_text())['stages']        # carry on after an interruption
+        if done:
+            print(f'{len(done)} of {case.tide.stages} stages were already finished for these settings. Delete {folder} to start again.', flush=True)
+    else:
+        (folder / 'tide.json').unlink(missing_ok=True)
+    (folder / 'case.json').write_text(text)
+    day, cases = tidal_stages(case)
     slim = {k: [round(float(q), 5) for q in v[::10]] for k, v in day.items()}
     for i, (stage, one) in enumerate(cases):
+        if i < len(done):
+            continue
         print(f"Tide stage {i + 1} of {len(cases)}, {stage['name'].lower()} at hour {stage['hour']:.1f}: level {stage['level']:+.2f} m"
               + ('' if case.lock else f", current {stage['current']:+.2f} m/s inland"), flush=True)
-        run(one, folder / f'stage{i + 1}')
+        log = run(one, folder / f'stage{i + 1}', start=start)
+        if not case.lock:                                           # a good first guess for the next stage
+            start = log[-1]['sinkage'] + log[-1]['step'][0], log[-1]['trim'] + log[-1]['step'][1]
         done.append({**stage, **stage_result(one, folder / f'stage{i + 1}')})
         (folder / 'tide.json').write_text(json.dumps(dict(day=slim, stages=done), indent=1) + '\n')
     return done
@@ -1290,9 +1322,12 @@ def run(case, folder, gain=1., start=None, previous=None):
     clearance = case.depth - case.hull.draft
     for i in range(case.attitudes if first else 1):
         here = build(case, folder / f'attitude{i}', sinkage, trim, previous)
-        if i or not first:                                          # the flow is carried over, so it settles sooner
-            f = here / 'system/fvOptions'; f.write_text(f.read_text().replace(f'earliest {.5 * case.duration:.6g};', f'earliest {.3 * case.duration:.6g};'))
-        solve(case, here, case.duration)
+        fresh = first and i == 0
+        if fresh:
+            run_up(case, here)
+        else:                                                       # the flow is carried over, so it settles sooner
+            f = here / 'system/fvOptions'; f.write_text(f.read_text().replace(f'earliest {case.warm_up + .3 * case.duration:.6g};', f'earliest {.3 * case.duration:.6g};'))
+        solve(case, here, case.duration + (case.warm_up if fresh else 0.))
         result = balance(case, here, sinkage, trim, weight)
         log.append(result)
         (folder / 'attitudes.json').write_text(json.dumps(log, indent=1) + '\n')

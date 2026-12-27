@@ -25,7 +25,8 @@ WATER = [('water_table', 'Water table far inland (m above still water)', 0, -50,
          ('conductivity', 'Bank conductivity (m/day)', .0864, 1e-6, 1e4, 6, 'How fast water seeps through. Clay about 0.0001 to 0.1, silt 0.01 to 1, sand 1 to 100', 1 / 86400),
          ('drainable', 'Share of the soil that drains', .05, .001, .5, 3, 'Clay about 0.02 to 0.05, sand 0.2 to 0.3', 1), ('suction', 'Most suction counted (kPa)', 20, 0, 500, 1, 'Suction above the water table holds soil together. 0 is cautious', 1)]
 EXTRA = [('crack', 'Tension crack depth (m)', 0, 0, 20, 2, '', 1), ('roots', 'Extra cohesion from roots (kPa)', 0, 0, 100, 2, '', 1), ('root_depth', 'Root depth (m)', .5, 0, 10, 2, '', 1),
-         ('surcharge', 'Load on the bank top (kPa)', 0, 0, 500, 1, 'Traffic, spoil or a levee', 1)]
+         ('surcharge', 'Load on the bank top (kPa)', 0, 0, 500, 1, 'Traffic, spoil or a levee', 1),
+         ('firm', 'Depth of soft ground below the bed (m)', 5, 0, 100, 1, 'Deep curved slides stop at firm ground', 1)]
 SOURCES = [('Levels typed here', 'levels'), ('Level file (CSV)', 'csv'), ('3D vessel passage', 'vessel'), ('Tidal day, with vessels passing', 'tide'), ('Lock run', 'lock'), ('Any saved OpenFOAM case', 'openfoam')]
 HINTS = {'levels': 'Times in hours. Stress is what the flow puts on the bank; 0 if you do not know it.',
          'csv': 'Columns: time in seconds or dates, level in m, then stress in Pa. Put "hours" in the time heading for hours, and "current m/s" in the third for speed.',
@@ -164,8 +165,8 @@ class BankTab(QWidget):
             ('repeats', 'Play the record (times)', 1, 1, 10000, 0, 'A 3D run lasts minutes. Play it again and again to cover days'),
             ('each', 'Wear counted for each play (times)', 1, .001, 1e5, 3, 'Speeds up erosion only: 30 makes one day wear the bank like 30')])
         note = QLabel('The water table and safety factor follow the record in its own time, down to the seconds of a passing vessel. Only wear is multiplied. Keep the wear per play to a few centimetres.'); note.setWordWrap(True); form.addRow(note)
-        form = self._group(page, 'What may happen'); self.erosion, self.failures = QCheckBox('Water wears the bank face'), QCheckBox('Blocks fall away when the safety factor drops below 1')
-        for box in (self.erosion, self.failures):
+        form = self._group(page, 'What may happen'); self.curved, self.erosion, self.failures = QCheckBox('Deep curved slides, common in soft marsh and clay'), QCheckBox('Water wears the bank face'), QCheckBox('Blocks fall away when the safety factor drops below 1')
+        for box in (self.curved, self.erosion, self.failures):
             box.toggled.connect(self.changed); form.addRow(box)
         page.addStretch()
 
@@ -180,7 +181,7 @@ class BankTab(QWidget):
     def settings(self):
         v = {k: b.value() for k, b in self.values.items()}; key = self.source.currentData()
         bank = {f[0]: float(f'{v[f[0]] * f[7]:.10g}') for f in WATER + EXTRA}
-        bank.update(face=self.face.read(), soils=self.soils.read(), manning=v['manning'], erosion=self.erosion.isChecked(), failures=self.failures.isChecked())
+        bank.update(face=self.face.read(), soils=self.soils.read(), manning=v['manning'], curved=self.curved.isChecked(), erosion=self.erosion.isChecked(), failures=self.failures.isChecked())
         water = dict(source=key, **{'levels': lambda: dict(points=[(round(3600 * t, 3), z, s) for t, z, s in self.points.read()]), 'csv': lambda: dict(file=self.file.text()),
                                     'vessel': lambda: dict(gap=60 * v['gap']), 'tide': lambda: dict(per_day=v['per_day']), 'lock': lambda: dict(side=self.side.currentData()),
                                     'openfoam': lambda: dict(folder=self.folder.text() or '.', y=v['spot_y'], x=v['spot_x'], z_offset=v['z_offset'])}[key]())
@@ -194,7 +195,7 @@ class BankTab(QWidget):
         for key, value in (('manning', bank.manning), ('repeats', data.get('repeats', 1)), ('each', data.get('each', 1)), ('gap', water.get('gap', 3600) / 60), ('per_day', water.get('per_day', 10)),
                            ('spot_y', water.get('y', 0)), ('spot_x', water.get('x') or 0), ('z_offset', water.get('z_offset', 0))):
             self.values[key].setValue(value)
-        self.erosion.setChecked(bank.erosion); self.failures.setChecked(bank.failures)
+        self.curved.setChecked(bank.curved); self.erosion.setChecked(bank.erosion); self.failures.setChecked(bank.failures)
         if water.get('points'):
             self.points.show_rows([(p[0] / 3600, p[1], p[2] if len(p) > 2 else 0.) for p in water['points']])
         self.file.setText(water.get('file', '')); self.folder.setText(water.get('folder', '.')); self.side.setCurrentIndex(self.side.findData(water.get('side', 'ahead')))
