@@ -15,8 +15,8 @@ solver, with a castle flume preset and large-tracer workbench.
 generators. See the [riprap patch guide](docs/riprap-patch.md) and
 [development plan](docs/resolved-rock-dem-plan.md).
 
-**Experimental:** 3-D vessel wake solver with sinkage, propeller, and a lock chamber with
-moving gates. See the [vessel solver guide](docs/vessel-solver.md).
+**Experimental:** 3-D vessel wakes, lock chambers with moving gates, and the resulting erosion
+and shoaling, all set up in the desktop app. See the [vessel solver guide](docs/vessel-solver.md).
 
 **Experimental:** vessel wake and bank erosion screening for narrow canals, with an AIS
 traffic reader. See the [vessel wake design](docs/vessel-wake-solver-design.md)

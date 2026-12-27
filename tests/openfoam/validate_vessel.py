@@ -6,7 +6,8 @@
 1. Slow barge: lift on the meshed hull equals the water it displaces.
 2. Propeller: water in the slipstream is pushed aft, with the asked-for thrust and swirl.
 3. Absorbing ends: a surge decays instead of bouncing.
-4. Lock: every gate type holds back half a metre of water, and passes it once open.
+4. Sediment: mass is conserved, and a bed that moves past the vessel keeps an exact ledger.
+5. Lock: every gate type holds back half a metre of water, and passes it once open.
 """
 import re
 import sys
@@ -78,6 +79,19 @@ def main():
         h = history(folder); h = h[h[:, 0] > 30]
         late[damped] = float(np.ptp(h[:, 1] + h[:, 4]))
     passed.append(check('absorbing ends', late[True] < .35 * late[False], f'late surge force {late[True]:.0f} N, without them {late[False]:.0f} N'))
+    # Open ends, erodible bed and moving bed together; the ledger must account for every kilogram.
+    q = v.Sediment(initial=.1, ahead=.2, bed_stress=.05, bank_stress=.05, bed_rate=1e-3, bank_rate=1e-3)
+    case = replace(base, speed=1., side_slope=1.5, iterations=80, sediment=q)
+    folder = v.build(case, work / 'sediment')
+    v.solve(case, folder, 20, solver='sedimentInterFoam')
+    log = (folder / 'log.sedimentInterFoam').read_text()
+    budget = np.array([[float(n) for n in m] for m in re.findall(r'suspended=(\S+) bed=(\S+) externalOut=(\S+) residual=(\S+) kg', log)])
+    change = v.bed_change(case, folder)
+    ledger = sum((p['change'].sum(0) * p['area']).sum() * case.cell * q.dry_density for p in (change['bed'], change['bankPort']))
+    moved = budget[-1, 1] - budget[0, 1]
+    passed.append(check('sediment mass', abs(budget[:, 3]).sum() < 1e-6 * budget[0, 0], f'{abs(budget[:, 3]).sum():.1e} kg unaccounted for in {budget[0, 0]:.0f} kg suspended'))
+    passed.append(check('bed ledger', abs(ledger - moved) < .02 * abs(moved) and moved < 0, f'maps {ledger:.3f} kg, solver {moved:.3f} kg'))
+
     lower, upper = v.Gate(-15., kind='lift', thickness=1.6), 15.
     for kind in v.GATES:
         gates = lower, v.Gate(upper, kind=kind, thickness=1.6, opening=((0., 0.), (8., 0.), (14., 1.)))
@@ -88,7 +102,8 @@ def main():
         v.solve(case, folder, case.duration)
         h = v.lock_history(folder)
         flow, shut = -2 * h['gates'][1]['flow'], h['time'] < 8
-        leak, passed_on = abs(flow[shut]).max(), flow[-1]
+        # Leak from the rise of the chamber: flow beside a gate also counts waves in the pool.
+        leak, passed_on = 300 * abs(h['chamber'][shut][-1] - h['chamber'][0]) / h['time'][shut][-1], flow[-1]
         passed.append(check(f'{kind} gate', leak < .02 * passed_on and passed_on > 3, f'{leak:.3f} m3/s shut, {passed_on:.1f} m3/s just after opening'))
     sys.exit(0 if all(passed) else 1)
 

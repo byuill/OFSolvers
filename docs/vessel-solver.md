@@ -1,4 +1,4 @@
-# Vessel wake solver, with lock chamber and gates
+# Vessel wake solver, with locks, sediment and bed change
 
 Status, 26 December 2026. **Experimental.** Checked against canal theory and simple balances.
 **Not yet compared with a measured passage, model test or real lock.**
@@ -8,11 +8,14 @@ hull. This replaces the earlier approach of pushing a hull through a fixed mesh,
 noisy, too coarse at the waterline and never settled. It runs on standard OpenFOAM v1912
 `interFoam` with a small added library, `libvesselSources`.
 
-## Run it
+The easiest way in is the [desktop app](../GUI_README.md#vessels-locks-and-bed).
+
+## Run it from the command line
 
 ```bash
 source /path/to/openfoam/env.sh            # see scripts/setup-openfoam-ubuntu.sh
 wmake libso applications/libraries/vesselSources
+wmake applications/solvers/sedimentInterFoam       # only for sediment
 pip install -r requirements-vessel.txt
 python vessel_case.py run tutorials/vesselWake/barge.json barge
 python vessel_case.py report barge
@@ -25,6 +28,8 @@ python visualize_vessel.py barge --output barge.mp4
 | `workboat.json` | Twin-propeller boat, banks sloping 1 in 3 |
 | `lock-filling.json` | Chamber fills through opening sector gates |
 | `lock-passage.json` | Boat enters, gates close behind it and open ahead |
+| `barge-sediment.json` | Barge passage with bed and bank erosion and shoaling |
+| `lock-sediment.json` | Muddy water filling a chamber |
 
 ## What it models
 
@@ -34,6 +39,7 @@ python visualize_vessel.py barge --output barge.mp4
 | Sinkage and trim | Solves for the position where lift and turning moment balance the weight |
 | Propeller | Thrust and swirl; thrust can follow the hull's own drag |
 | Channel | Flat bed with vertical or sloping banks; vessel can sail off-centre (`full: true`) |
+| Current | `current`: river or tide over the ground, positive when it follows the vessel; not with a lock |
 | Ends | Absorb long surges, which otherwise bounce along the canal |
 | Air | Stray jets under the hull are capped; water is never touched |
 | Results | Fall in water level, return current, drag, and shear on bed and banks |
@@ -79,9 +85,41 @@ vessel, and all water levels must be equal.
   Flow through an opening narrower than about five cells is too low.
 - The vessel keeps one speed and does not rise with the filling chamber or drift. It cannot
   stop in the lock. Vessel levels and mooring forces in a filling chamber are therefore not yet reliable.
+- The pool ends hold a fixed level and reflect waves, so fast gate openings slosh more than in a long
+  canal. Use realistic opening times and a longer `domain` when the peak level matters.
 - No culverts: filling is through the gates, as at many Louisiana sector-gate locks.
 - `lock.dat` gives −(bed depth) for a gate outside the mesh, and its chamber average is
   skewed while a vessel is inside.
+
+## Sediment, erosion and shoaling
+
+Add `"sediment": {}` for defaults. **The defaults are placeholders for soft mud, not measurements.**
+
+| Setting | Meaning |
+| --- | --- |
+| `grain`, `settling` | Grain size, m, and settling speed, m/s. For mud, include clumping. `settling` 0 uses the grain size |
+| `initial` | Sediment already in the water, kg/m³ |
+| `ahead`, `astern` | Concentration entering through each open end, kg/m³ |
+| `bed_stress`, `bed_rate` | Stress that starts bed erosion, Pa, and the erosion rate at twice that stress, kg/m²/s |
+| `bank_stress`, `bank_rate` | The same for the banks |
+| `exponent` | 1 for mud, about 1.5 for sand |
+| `bed_layer`, `dry_density` | Erodible thickness, m, and dry density of the deposit, kg/m³ |
+| `passages` | Passages per year, for the yearly figures |
+
+Sediment is a continuous concentration carried by the water (`sedimentInterFoam`). The bed gains
+what settles and loses what is eroded, until its erodible layer runs out. In a passage the ground
+moves through the model, so the solver keeps a ledger fixed to the ground. Without a lock, the flow
+settles first and the sediment stage follows.
+
+**Sediment limits**
+
+- The bed shape is held fixed during a run. Changes per passage are hundredths of a millimetre here,
+  so that is fair for one passage, but not for years of change.
+- Yearly figures multiply one passage. They ignore changing shape, tides and other traffic.
+- One sediment size, carried in suspension. Sand rolling along the bed is not included.
+- Banks lose surface material only. They do not undercut or collapse, which matters in marsh.
+- Salt, mud thickening the water, and consolidation are not included.
+- The chamber floor must sit at the channel bed.
 
 ## Checks so far
 
@@ -96,6 +134,7 @@ one-dimensional Schijf balance. The fall is measured from the level just ahead o
 | 2.2 m/s | fine | at rest | 13.2 cm | 13.3 cm | 0.51 / 0.53 m/s |
 | 2.2 m/s | standard | balanced, sinks 10.5 cm | 13.4 cm | 13.3 cm | 0.51 / 0.53 m/s |
 | 2.6 m/s | standard | at rest | 17.3 cm | 21.3 cm | 0.59 / 0.71 m/s |
+| 2.6 m/s | standard | balanced, sinks 17.9 cm | 20.1 cm | 21.3 cm | 0.66 / 0.71 m/s |
 
 Standard is 75,000 cells and fine is 168,000. Drag differs by 6% between them.
 Holding the barge at its resting draft understates the effect near the canal's speed limit
@@ -103,6 +142,10 @@ Holding the barge at its resting draft understates the effect near the canal's s
 
 Measured from the undisturbed level instead, the fall at 2.2 m/s is 10.8 cm, because the barge
 raises the water ahead of it by about 2.6 cm.
+
+The 35 m workboat at 3.8 m/s in a 75 m wide sloping channel gave 10.2 cm against 16.4 cm from
+theory, before its position had fully balanced. That theory assumes a vessel long compared with
+the canal's width, so it is expected to overstate the fall there.
 
 **Lock**, 40 × 10 m test chamber with a 0.5 m difference in level:
 
@@ -124,7 +167,6 @@ and each gate type holds water when shut and passes it when open.
 - Turbulence is averaged (k–ω SST). Propeller jets and wakes are smoothed.
 - The hull shapes are simple. Use an STL for a specific vessel.
 - Sinkage is solved for steady running, not for motion in waves.
-- The bed and banks do not erode here. Feed the reported levels and shear to `bank_erosion.py`.
 
 ## Next
 

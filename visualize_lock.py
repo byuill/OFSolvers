@@ -61,7 +61,7 @@ class Movie:
     def __init__(self, folder, exaggeration, size, reach=20.):
         folder = Path(folder); self.case = c = vc.load(folder / 'case.json'); self.lock = k = c.lock
         here = folder / 'passage'
-        self.history = vc.lock_history(here); self.scale = exaggeration
+        self.history = vc.lock_history(here); self.scale = exaggeration or (10. if k.level else 1.)
         times = sorted((float(p.name) for p in here.iterdir() if p.name.replace('.', '', 1).isdigit()))
         times = [t for t in times if t >= c.startup and (t > 0 or not c.startup)]
         self.half = k.length / 2 + k.wall + reach
@@ -112,13 +112,13 @@ class Movie:
             p.add_mesh(pv.Box((-a, a, y0, y1, -3, k.top)), color='#bdb8ab', ambient=.2, diffuse=.7)
             for x0, x1 in ((-self.half, -a), (a, self.half)):
                 y0, y1 = sorted((s * (W + 6), s * self.wide)); p.add_mesh(pv.Box((x0, x1, y0, y1, -3, 1.2)), color='#a9b586', ambient=.4)
-        p.add_mesh(pv.Cylinder(center=(0, W - 1, 2.), direction=(0, 0, 1), radius=1., height=12), color='#f07d12', lighting=False)
+        p.add_mesh(pv.Cylinder(center=(0, W - self.half / 135, 2.), direction=(0, 0, 1), radius=self.half / 135, height=12 * self.half / 135), color='#f07d12', lighting=False)
         if c.hull.kind != 'none':
             v, f = vc.hull_surface(c.hull); self.shape = v.copy()
             self.hull = pv.PolyData(v, np.column_stack([np.full(len(f), 3), f])); self.body = p.add_mesh(self.hull, color='#5b4a48', ambient=.4)
             house = pv.Box((.08 * c.hull.length, .3 * c.hull.length, -.3 * c.hull.beam, .3 * c.hull.beam, c.hull.freeboard, c.hull.freeboard + 3.5))
             self.house, self.rest = house, np.asarray(house.points).copy(); self.cabin = p.add_mesh(house, color='#f2efe8', ambient=.5)
-        p.camera_position = [(6, -150, 185), (0, 0, -4), (0, 0, 1)]; p.camera.view_angle = 40
+        m = self.half / 135; p.camera_position = [(6 * m, -150 * m, 185 * m), (0, 0, -4 * m), (0, 0, 1)]; p.camera.view_angle = 40
 
     def scene(self, t):
         i = min(np.searchsorted(self.times, t, side='right') - 1, len(self.times) - 2); f = np.clip((t - self.times[i]) / (self.times[i + 1] - self.times[i]), 0, 1)
@@ -140,20 +140,20 @@ class Movie:
         c, k, h = self.case, self.lock, self.history
         fig = self.fig = plt.figure(figsize=inches, dpi=dpi, facecolor=PAPER)
         fig.text(.04, .965, 'Workboat passing through a lock' if c.hull.kind == 'workboat' else 'Lock operation', size=23, weight='bold', color=INK, va='top')
-        fig.text(.04, .905, f'Chamber {k.length:.0f} m by {k.width:.1f} m, sector gates in orange' + (f'; {c.hull.length:.0f} m boat at {c.speed:.1f} m/s' if c.speed else ''), size=14.5, color=MUTED, va='top')
+        fig.text(.04, .905, f'Chamber {k.length:.0f} m by {k.width:.1f} m, {' and '.join(dict.fromkeys(g.kind for g in k.gates))} gates in orange' + (f'; {c.hull.length:.0f} m boat at {c.speed:.1f} m/s' if c.speed else ''), size=14.5, color=MUTED, va='top')
         self.image = fig.add_axes([0, .335, 1, .53]); self.image.axis('off')
         m = matplotlib.cm.ScalarMappable(matplotlib.colors.Normalize(*self.range), WATER)
         cb = fig.colorbar(m, cax=fig.add_axes([.7, .345, .25, .014]), orientation='horizontal'); cb.outline.set_visible(False)
         cb.set_ticks([self.range[0], 0, self.range[1]], labels=[f'{self.range[0]} cm', '0', f'+{self.range[1]} cm']); cb.ax.tick_params(labelsize=11.5, colors=MUTED, length=0)
-        fig.text(.04, .347, f'Water level changes drawn {self.scale:g} times larger', size=12, color=MUTED)
-        ax = fig.add_axes([.09, .09, .87, .185], facecolor=PAPER); n = 5; y = self.y = np.convolve(np.pad(self.trace, n // 2, 'edge'), np.ones(n) / n, 'valid')
+        fig.text(.04, .347, f'Water level changes drawn {self.scale:g} times larger' if self.scale != 1 else 'Water levels drawn to scale', size=12, color=MUTED)
+        ax = fig.add_axes([.09, .09, .87, .185], facecolor=PAPER); n = 2 * int(4 / (self.times[1] - self.times[0])) + 1; y = self.y = np.convolve(np.pad(self.trace, n // 2, 'edge'), np.ones(n) / n, 'valid')
         ax.plot(self.times, self.trace, color='#c9d6de', lw=1.2, zorder=0)
         self.stop = self.times[-1]
         pad = .25 * np.ptp(y) + .3; ax.set(xlim=(0, self.stop), ylim=(self.trace.min() - pad, self.trace.max() + pad)); ax.tick_params(colors=MUTED, labelsize=12, length=0)
         ax.axhline(0, color='#b9bdb8', lw=1)
         for s in ax.spines.values():
             s.set_visible(False)
-        ax.set_xlabel('Seconds', color=MUTED, size=12.5); fig.text(.04, .287, 'Water level at the orange post, halfway along the chamber, cm (smoothed; raw in grey)', size=14, color=INK, weight='bold')
+        ax.set_xlabel('Seconds', color=MUTED, size=12.5); fig.text(.04, .287, 'Water level at the orange post, halfway along the chamber, cm' + (' (smoothed; raw in grey)' if n > 1 else ''), size=14, color=INK, weight='bold')
         self.line, = ax.plot([], [], color=BLUE, lw=3); self.dot, = ax.plot([], [], 'o', color=BLUE, ms=9); self.artist = None
 
     def frame(self, t):
@@ -170,7 +170,7 @@ class Movie:
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('folder'); a.add_argument('--output', default='lockage.mp4'); a.add_argument('--still', type=float)
-    a.add_argument('--exaggeration', type=float, default=10.); a.add_argument('--speedup', type=float, default=12.); a.add_argument('--fps', type=int, default=30)
+    a.add_argument('--exaggeration', type=float, default=0., help='default 10, or 1 when the lock changes water levels'); a.add_argument('--speedup', type=float, default=12.); a.add_argument('--fps', type=int, default=30)
     a = a.parse_args(); w = h = 1080
     movie = Movie(a.folder, a.exaggeration, (w, round(.53 * h))); movie.panel((w / 100, h / 100))
     if a.still is not None:

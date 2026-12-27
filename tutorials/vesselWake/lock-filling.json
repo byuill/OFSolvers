@@ -1,4 +1,61 @@
-{"speed":0,"width":20,"depth":4,"cell":0.8,"cell_y":0.6,"cell_z":0.1,"domain":[-60,60],
- "hull":{"kind":"none","draft":2,"freeboard":1},
- "lock":{"length":40,"width":10,"floor":-4,"top":1.5,"levels":[0,0,0.5],"duration":90,
-  "gates":[{"x":-20,"kind":"sector","thickness":1.6,"opening":[[0,0]]},{"x":20,"kind":"sector","thickness":1.6,"opening":[[0,0],[15,0],[60,1]]}]}}
+{
+ "speed": 0,
+ "width": 20,
+ "depth": 4,
+ "cell": 0.8,
+ "cell_y": 0.6,
+ "cell_z": 0.1,
+ "domain": [
+  -60,
+  60
+ ],
+ "hull": {
+  "kind": "none",
+  "draft": 2,
+  "freeboard": 1
+ },
+ "lock": {
+  "length": 40,
+  "width": 10,
+  "floor": -4,
+  "top": 1.5,
+  "levels": [
+   0,
+   0,
+   0.5
+  ],
+  "duration": 90,
+  "gates": [
+   {
+    "x": -20,
+    "kind": "sector",
+    "thickness": 1.6,
+    "opening": [
+     [
+      0,
+      0
+     ]
+    ]
+   },
+   {
+    "x": 20,
+    "kind": "sector",
+    "thickness": 1.6,
+    "opening": [
+     [
+      0,
+      0
+     ],
+     [
+      15,
+      0
+     ],
+     [
+      60,
+      1
+     ]
+    ]
+   }
+  ]
+ }
+}

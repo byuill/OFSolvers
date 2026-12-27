@@ -1,14 +1,16 @@
 const scalar dt = runTime.deltaTValue();
 scalar oldSuspended = fvc::domainIntegrate(alphaSed*C).value();
 scalar oldBed = 0;
-forAll(bedIDs, i)
+if (ledger.valid()) { ledger->available(Mbed); oldBed = ledger->total(); }
+else forAll(bedIDs, i)
     oldBed += gSum(Mbed.boundaryField()[bedIDs[i]]*mesh.magSf().boundaryField()[bedIDs[i]]);
 
 // The same eddy viscosity interface is used for laminar (nut=0), RAS, LES
 // and registered DES models. This gradient-diffusion closure is NOT a
 // stochastic particle model or a resolved inertial-particle dispersion model.
 // Store the previous phase capacity before updating to the current VOF field.
-alphaSed = alpha1 + dimensionedScalar("alphaFloor",dimless,alphaFloor);
+// MULES can undershoot zero by rounding; the capacity must stay positive.
+alphaSed = max(alpha1, scalar(0)) + dimensionedScalar("alphaFloor",dimless,alphaFloor);
 Ds = alphaSed*(dimensionedScalar("waterNu",dimViscosity,settlingNu)/ScM + turbulence->nut()/ScT);
 forAll(Ds.primitiveField(), celli)
     if (!std::isfinite(Ds[celli]))
@@ -46,7 +48,7 @@ forAll(bedIDs, i)
     scalarField tau(rhoW*mag(traction - n*(n & traction)));
     scalarField theta(tau/((rhoS-rhoW)*mag(g.value())*d50));
     scalarField wet(min(max(alpha1.boundaryField()[patchi],scalar(0)),scalar(1)));
-    scalarField E(wet*erosionRate*pow(max(theta/thetaCrit-scalar(1), scalar(0)), erosionExponent));
+    scalarField E(wet*patchRate[i]*pow(max(theta/patchTheta[i]-scalar(1), scalar(0)), patchExponent[i]));
     // E: kg/(m2 s). Even a huge requested erosion rate cannot overdraw
     // the per-face reservoir. Fresh deposits become available NEXT step.
     // Leave only a machine-scale reserve to avoid negative inventory from
@@ -89,7 +91,13 @@ if (gMin(C.primitiveField()) < -1e-10)
     FatalErrorInFunction << "Negative C: use upwind advection and reduce dt. "
         << "No mass-destroying clipping is performed" << exit(FatalError);
 scalar newBed = 0;
-forAll(bedIDs, i)
+if (ledger.valid())
+{
+    ledger->add(sedimentFlux, dt);
+    ledger->available(Mbed);
+    newBed = ledger->total();
+}
+else forAll(bedIDs, i)
 {
     label patchi = bedIDs[i];
     scalarField& inventory = Mbed.boundaryFieldRef()[patchi];

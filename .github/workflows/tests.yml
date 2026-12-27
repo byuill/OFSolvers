@@ -64,6 +64,7 @@ jobs:
         run: |
           source "$RUNNER_TEMP/openfoam/env.sh"
           wmake libso applications/libraries/vesselSources
+          wmake applications/solvers/sedimentInterFoam
       - name: Run the solver checks
         run: |
           source "$RUNNER_TEMP/openfoam/env.sh"

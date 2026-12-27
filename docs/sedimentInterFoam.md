@@ -40,3 +40,10 @@ The generated cases use two MULES corrections, interface Courant ≤ 0.25 and a
 separate settling time-step limit. This model is a dilute fixed-bed approximation;
 validate water mass, sediment conservation, interface movement and wetting before
 using predictions quantitatively. See [castle flume workflow](castle-flume.md).
+
+## Optional: per-patch soil and a moving bed
+
+`bedProperties { <patch> { thetaCrit …; erosionRate …; erosionExponent …; } }` gives a bed or bank
+its own soil. `bedVelocity (x 0 0)` with `ledgerSpacing` keeps the inventory fixed to the ground
+while the bed travels through the mesh, as in the [vessel solver](vessel-solver.md). It needs straight
+rows of faces along x and a uniform starting inventory, and it cannot be restarted part-way.

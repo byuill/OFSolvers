@@ -113,13 +113,37 @@ forAll(bedNames, i)
     // Non-bed Mbed patch values are ignored, including processor patches.
     bedIDs[i] = patchi;
 }
+// Each bed or bank patch can have its own soil (optional).
+scalarList patchTheta(bedIDs.size(), thetaCrit);
+scalarList patchRate(bedIDs.size(), erosionRate);
+scalarList patchExponent(bedIDs.size(), erosionExponent);
+if (sedimentProperties.found("bedProperties"))
+{
+    const dictionary& soils = sedimentProperties.subDict("bedProperties");
+    forAll(bedNames, i)
+        if (soils.found(bedNames[i]))
+        {
+            const dictionary& soil = soils.subDict(bedNames[i]);
+            patchTheta[i] = soil.lookupOrDefault<scalar>("thetaCrit", thetaCrit);
+            patchRate[i] = soil.lookupOrDefault<scalar>("erosionRate", erosionRate);
+            patchExponent[i] = soil.lookupOrDefault<scalar>("erosionExponent", erosionExponent);
+            if (!(patchTheta[i] > 0 && patchRate[i] >= 0 && patchExponent[i] > 0))
+                FatalErrorInFunction << "Invalid bedProperties for " << bedNames[i] << exit(FatalError);
+        }
+}
+// Optional ledger fixed to the ground, for cases where the bed moves through
+// the mesh (vessel-fixed frame).
+autoPtr<bedLedger> ledger;
+if (sedimentProperties.found("bedVelocity"))
+    ledger.reset(new bedLedger(sedimentProperties, mesh, bedIDs, Mbed));
+
 // C is concentration per water volume; alphaSed carries an explicit 1e-8
 // capacity in air to keep the scalar matrix nonsingular. Include it in budgets.
 const scalar alphaFloor = 1e-8;
 volScalarField alphaSed
 (
     IOobject("alphaSed", runTime.timeName(), mesh, IOobject::NO_READ, IOobject::NO_WRITE),
-    alpha1 + dimensionedScalar("alphaFloor", dimless, alphaFloor)
+    max(alpha1, scalar(0)) + dimensionedScalar("alphaFloor", dimless, alphaFloor)
 );
 alphaSed.oldTime();
 volScalarField Ds

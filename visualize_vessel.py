@@ -52,7 +52,7 @@ class Movie:
         self.level, x = level_map(c, folder / f'attitude{len(log) - 1}')
         # The vessel's x that keeps the visible canal inside the solved length.
         self.start, self.end = WINDOW - x[-1], -x[0]
-        self.duration = (self.end - self.start) / c.speed
+        self.duration = (self.end - self.start) / c.ground_speed
         self.bank = c.width / 2 - 1
         self.post = WINDOW / 2
         self.t = np.linspace(0, self.duration, 600)
@@ -60,7 +60,7 @@ class Movie:
         self.view()
 
     def position(self, t):
-        return self.start + self.case.speed * t
+        return self.start + self.case.ground_speed * t
 
     def view(self):
         c, w = self.case, self.case.width / 2

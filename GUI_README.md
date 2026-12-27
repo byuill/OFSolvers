@@ -46,6 +46,32 @@ Windows desktop launch and remote-display configurations need local testing;
 automated GUI checks run with Linux/offscreen Qt. An offscreen test platform
 is not an interactive desktop service.
 
+## Vessels, locks and bed
+
+![Building a lock in the desktop app](docs/images/vessel-lock-page.png)
+
+Choose **Vessels, locks and bed** in the sidebar, load an example, then change it.
+
+| Page | What you set |
+| --- | --- |
+| Channel | Trapezoid or rectangle, width, depth, bank slope, roughness |
+| Vessel | Hull type and size, speed, current, sailing line, sinkage and trim, propellers |
+| Lock and gates | Chamber size, starting water levels, gate type, and when and how fast each gate moves |
+| Sediment and bed | Sediment, supply from the open ends, bed and bank erosion, deposit density |
+| Mesh and run | Cell sizes, model length, processor cores |
+
+The preview shows the canal from above and in section. With a lock, move the time slider to see
+the gates and vessel. Problems that would stop a run are listed below it.
+
+1. Select a case folder.
+2. **Save and run.** Progress and logs appear in **Execution**.
+3. **Show results** draws water levels, gate flow, and a map of erosion and shoaling.
+4. **Make movie** writes `vessel-results/movie.mp4`. Lock movies need a save interval; `ffmpeg` is required.
+
+Build the solver parts first: `wmake libso applications/libraries/vesselSources` and
+`wmake applications/solvers/sedimentInterFoam`. Movies and results also need
+`requirements-vessel.txt`. See the [vessel solver guide](docs/vessel-solver.md) for limits.
+
 ## Workflow and case folder
 
 Use **Open case** / **Select case folder** to choose an existing folder. The

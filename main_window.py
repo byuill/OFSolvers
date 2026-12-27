@@ -42,6 +42,7 @@ from diagnostics_tab import DiagnosticsTab
 from wizard_banner import WizardBanner
 from flume_tab import FlumeTab
 from tracer_tab import TracerTab
+from vessel_tab import VesselTab
 
 
 class MainWindow(QMainWindow):
@@ -157,6 +158,10 @@ class MainWindow(QMainWindow):
         self.tab_tracers.command_requested.connect(self._run_tracer_command)
         self.tab_tracers.carrier_boundaries_requested.connect(lambda:self.tabs.setCurrentWidget(self.tab_boundaries))
 
+        self.tab_vessel = VesselTab()
+        self.tabs.addTab(self.tab_vessel, 'Vessels, locks and bed')
+        self.tab_vessel.command_requested.connect(self._run_tracer_command)
+
         # Tab 8: Execution & Monitoring
         self.tab_execution = ExecutionTab()
         self.tabs.addTab(self.tab_execution, '8. Execution & Monitoring')
@@ -186,7 +191,7 @@ class MainWindow(QMainWindow):
         self._navigation_items = {}
         w = self.tabs.indexOf
         groups = [('PLAN', [0]), ('PREPROCESS', [1, 2, 3]), ('PHYSICS', [4, 5, 6]),
-                  ('SPECIALIZED', [w(self.tab_flume), w(self.tab_tracers)]),
+                  ('SPECIALIZED', [w(self.tab_vessel), w(self.tab_flume), w(self.tab_tracers)]),
                   ('RUN AND REVIEW', [w(self.tab_execution), w(self.tab_diagnostics)])]
         for name, indices in groups:
             group = QTreeWidgetItem([name])
@@ -220,6 +225,7 @@ class MainWindow(QMainWindow):
             'Prepare suspended-concentration or sand-parcel transport on a fixed water domain and fixed bed.',
             'Generate the castle flume preset with a free-surface sediment setup and local mesh refinement.',
             'Configure large physical particles, contact and boundary behavior for replay in saved carrier flow.',
+            'Build a canal, vessel, lock and gates; add sediment from the bed and open ends; see waves, erosion and shoaling.',
             'Check case files and the native mesh, execute commands, and retain their logs and settings.',
             'Review residuals, Courant numbers, conservation, computational cost and error context; compare runs.',
         ]
@@ -603,7 +609,7 @@ class MainWindow(QMainWindow):
         self.case_dir = str(folder)
         self.case_dir_edit.setText(self.case_dir)
         for tab in (self.tab_geometry, self.tab_mesh, self.tab_boundaries, self.tab_turbulence,
-                    self.tab_execution, self.tab_terrain, self.tab_sediment, self.tab_flume, self.tab_tracers, self.tab_diagnostics):
+                    self.tab_execution, self.tab_terrain, self.tab_sediment, self.tab_flume, self.tab_tracers, self.tab_vessel, self.tab_diagnostics):
             tab.set_case_directory(self.case_dir)
         self.case_directory_changed.emit(self.case_dir)
         self.workflow.setCurrentIndex(1 if (folder/'tracers.json').is_file() else 0)

@@ -1,1 +1,12 @@
-{"speed": 2.2, "width": 45, "depth": 4, "cell": 1.5, "cell_y": 0.7, "cell_z": 0.1, "attitudes": 5, "hull": {"kind": "barge"}}
+{
+ "speed": 2.2,
+ "width": 45,
+ "depth": 4,
+ "cell": 1.5,
+ "cell_y": 0.7,
+ "cell_z": 0.1,
+ "attitudes": 5,
+ "hull": {
+  "kind": "barge"
+ }
+}
