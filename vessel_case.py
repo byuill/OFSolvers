@@ -451,7 +451,7 @@ def layout(case):
         x = graded([(x1 - x0, round((x1 - x0) / case.cell), 1)])
 
     # Columns are upright around the hull, then lean gradually until the last one lies on the bank.
-    fine = max(h.beam, case.lock.width if case.lock else 0) / 2 + 2 * case.cell_y
+    fine = max(h.beam if h.kind != 'none' else 0, case.lock.width if case.lock else 0) / 2 + 2 * case.cell_y
     n_in = round(fine / case.cell_y)
     strip = lambda length: spaced(length, case.cell_y, 1.12, 3 * case.cell_y)
     y = [(case.offset + fine, *strip(case.width / 2 - case.offset - fine), 1)]
