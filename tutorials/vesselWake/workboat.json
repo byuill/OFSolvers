@@ -1,0 +1,1 @@
+{"speed": 3.8, "width": 75.0, "depth": 4.9, "side_slope": 3.0, "cell": 1.1, "cell_y": 0.6, "cell_z": 0.1, "attitudes": 5, "hull": {"kind": "workboat", "length": 35.0, "beam": 8.0, "draft": 2.0, "freeboard": 1.8}, "propeller": {"radius": 0.7, "depth": 1.25, "position": -1.2, "offsets": [1.9]}, "settle": 60}

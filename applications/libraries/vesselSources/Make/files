@@ -1,0 +1,7 @@
+vesselLock.C
+vesselAirLimit.C
+vesselMonitor.C
+vesselPropeller.C
+vesselWaveDamping.C
+
+LIB = $(FOAM_USER_LIBBIN)/libvesselSources

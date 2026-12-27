@@ -29,6 +29,7 @@ wmake applications/solvers/sedimentPimpleFoam
 wmake applications/solvers/sandParcelPimpleFoam
 wmake applications/solvers/sedimentInterFoam
 wmake applications/solvers/largeTracerFoam
+wmake libso applications/libraries/vesselSources
 if [ "$with_dem" = yes ]; then
     wmake applications/solvers/bedloadDemPimpleFoam
 fi

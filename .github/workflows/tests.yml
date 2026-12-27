@@ -51,3 +51,22 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements-rock.txt
           "$RUNNER_TEMP/venv/bin/python" tests/openfoam/validate_rock.py
+
+  # Fitted-hull vessel wake: propeller, absorbing ends and flotation on coarse meshes.
+  vessel-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install OpenFOAM v1912 with source headers
+        run: scripts/setup-openfoam-ubuntu.sh "$RUNNER_TEMP/openfoam"
+      - name: Build the vessel sources
+        run: |
+          source "$RUNNER_TEMP/openfoam/env.sh"
+          wmake libso applications/libraries/vesselSources
+      - name: Run the solver checks
+        run: |
+          source "$RUNNER_TEMP/openfoam/env.sh"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements-vessel.txt
+          "$RUNNER_TEMP/venv/bin/python" tests/openfoam/validate_vessel.py

@@ -2,7 +2,9 @@
 
 Status, 24 December 2026. **Working now:** the screening model `bank_erosion.py`, the
 traffic reader `ais_passages.py`, and a [towed-barge feasibility run](validation/vessel-wake/README.md).
-**Design only:** everything else here.
+**Update, 26 December:** the 3-D hull solver is built, with the vessel held still and a fitted mesh
+rather than the moving hull proposed below. It includes sinkage, trim, a propeller and locks. See the
+[vessel solver guide](vessel-solver.md). The bank response model is still design only.
 
 **Goal.** Estimate how much bank retreat vessel traffic causes in narrow canals and
 bayous of southern Louisiana, and how far slower speeds, traffic changes or bank
