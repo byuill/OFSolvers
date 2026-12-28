@@ -27,21 +27,21 @@ The measured 31–46% of the sand in 16% of the water means a richness of 1.9 to
 | | Cells of 50 m | 25 m |
 | --- | ---: | ---: |
 | Firm bank | 0.24 | 0.24 |
-| Firm bank, swirl taken out | 0.24 | @FLAT@ |
+| Firm bank, swirl taken out | 0.24 | 0.23 |
 | Firm bank, half as much mixing again | 0.28 | |
 | Bank made of loose sand | 3.5 | 1.7 |
 
 **Swirl is not the answer.** Taking it out changes nothing on that day. Water does turn up the bank, but the river's sand falls out on the underwater slope before it gets there.
 
 **The slope builds up, and that helps some.** Run on for 29 days at this flow (as much water as the whole opening), the slope below the bank rises about 3 m, and the sand
-taken by the spillway goes from 5% of the river's to 13%. In all 1.3 million m³ goes over, against 4.9 measured. @EFLAT@ The river bed down to 4.6 km gains 7.7 million m³ (about 12 million t), against 9.1 million t measured over 13 km.
+taken by the spillway goes from 5% of the river's to 13%. In all 1.3 million m³ goes over, against 4.9 measured. With swirl taken out it is 1.7 million (30% on the last day), so the total is uncertain by at least that much, and swirl still does not help. The river bed down to 4.6 km gains 7.7 million m³ (about 12 million t), against 9.1 million t measured over 13 km.
 
 **The weir lets sand through.** In the close-up, 86 to 95% of grains reaching the structure cross it. The sill holds back part of the coarse sand moving right at the bed.
 
-**Loose sand on the bank would be enough.** The water crossing the bank is fast and shallow. If it can pick up the ground there, it carries as much sand as was measured, or more. So the likeliest source is sand that was
+**Loose sand on the bank would be about enough.** The water crossing the bank is fast and shallow. If it can pick up the ground there, it carries about as much sand as was measured (richness 1.7 to 3.5, against 1.9 to 2.9). So the likeliest source is sand that was
 already lying at the river's edge and in front of the weir. The shortfall of about 3.6 million m³ is some 4 to 5 m off the whole bank.
 
-**Two surveys do not show that loss, and do not rule it out.** `scripts/compare_bank_surveys.py` compares the USGS ground map issued in 2008 with the 2021 lidar. The bank is 0.2 to 0.6 m *higher* in 2021. Floods with openings in 2016, 2018, 2019 and 2020 came in between and could have refilled it. The first
+**Two surveys do not show that loss, and do not rule it out.** `scripts/compare_bank_surveys.py` compares the USGS ground map issued in 2008 (surveyed earlier) with the 2021 lidar. The bank is 0.2 to 0.6 m *higher* in 2021. Floods with openings in 2016, 2018, 2019 and 2020 came in between and could have refilled it. The first
 200 m behind the weir is 0.4 m lower. So some of the measured sand may have been moved within the floodway rather than brought from the river.
 
 A USGS study points the same way: more sediment settled in 2011 than came in suspended in the water, and it matched river-bed material up to 4 km from the structure.
@@ -67,7 +67,7 @@ The crest block (3 m long, square) and pier (5 m) are assumed, because no drawin
 
 - The water surface comes from the 2D model and is held still. Waves, boils and eddies come and go in the real river; here only their average mixing counts.
 - Sand sizes, and van Rijn's pick-up formula, are assumed. It gave about three times the river's likely sand, so pick-up was scaled down for the changing bed. Richness does not depend on that scale.
-- The loose-bank result depends on the grid (3.5 against 1.7). Read it as "more than enough", not as a number.
+- The loose-bank result depends on the grid (3.5 against 1.7). Read it as "about enough", not as a number.
 - The changing bed has no clay and no slumping of steep slopes. It digs more than 20 m at the upstream cut and over 6 m on the outside of the bend, which is too much. That should bring the weir more sand, not less.
 - Sand rolling along the bed is left out. By van Rijn's formula it is small for sand this fine.
 
