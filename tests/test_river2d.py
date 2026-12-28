@@ -76,3 +76,15 @@ def test_river_bed_and_floodway_sand_budget():
     held = m.m[kind == 1].sum() * 2500; ground = m.bed[kind == 1].sum() * 2500
     assert m.gone[1].sum() == pytest.approx(m.gone[2].sum() + held + ground, rel=2e-3)
     assert ((m.z - m.start) * .6 == pytest.approx(m.bed.sum(2), abs=1e-12)) and (m.bed[~m.endless] >= -1e-15).all()
+
+
+def test_sand_drifts_to_the_inside_of_a_bend():
+    n = 60; kind = np.zeros((n + 2, n + 2), int); x = (np.arange(n + 2) - .5) * 20.; X, Y = np.meshgrid(x, x, indexing='ij'); R = np.hypot(X, Y); kind[1:-1, 1:-1] = np.where((R < 1100) & (R > 500), 1, 0)[1:-1, 1:-1]
+    def shift(bend):
+        m = r.River(20., np.full(kind.shape, -10.), kind, np.full(kind.shape, .025), np.zeros(kind.shape), sizes=(2e-4,), share=(1.,), bend=bend); on = kind == 1
+        m.qx, m.qy = np.where(on, -10 * Y / R, 0) * 1.5, np.where(on, 10 * X / R, 0) * 1.5; m.m[on] = 1e-3; q = m.m.copy(); left = on & (abs(X - Y) < 250); before = (q[..., 0] * R)[left].sum()
+        a = (np.zeros((n + 3, n + 2)), np.zeros((n + 2, n + 3))); none = np.zeros((0, 2), int); m.endless[:] = False
+        r.move_sand(m.h, m.qx, m.qy, m.z, m.kind, m.sand_rough, m.m, m.bed, m.p, m.endless, m.d, m.ws * 1e-9, *a, none, none, np.zeros(0), np.zeros(0), 20., 10., 1., .4, False, 1., r.SKIM, r.NEAR, m.gone, m.lo, m.hi, bend, r.BEND)
+        inner, outer = on & (R < 620) & (R > 540), on & (R > 980) & (R < 1060); return float(m.m[inner].mean() - 1e-3), float(m.m[outer].mean() - 1e-3), float(m.m.sum() / q.sum())
+    a, b, kept = shift(1.); assert a > b and kept == pytest.approx(1, abs=1e-9) and shift(0.)[:2] == pytest.approx((0, 0), abs=1e-9)
+    assert (np.diff(r.BEND[:20]) > 0).all() and abs(r.BEND[0]) < 1e-9

@@ -21,7 +21,17 @@ import numpy as np
 from numba import njit, prange
 
 G, KAPPA, EXCESS, NU, DRY = 9.81, .41, 1.65, 1e-6, .01
-WALL, WATER, STAGE, INFLOW = 0, 1, 2, 3                             # kinds of cell; the last two are outside the model
+WALL, WATER, STAGE, INFLOW, LAKE = 0, 1, 2, 3, 4                    # kinds of cell; the last three are outside the model. LAKE is a second level-held end, counted apart
+
+
+def bend_table(spin=6., points=400):
+    """How fast sand drifts towards the inside of a bend, over speed x depth / radius, by Rouse power (0 to 6).
+
+    The cross-flow is taken as spin (2s - 1), s being height over depth: inwards at the bed, outwards at the surface."""
+    s = np.linspace(.05, 1, points + 1); mid = (s[1:] + s[:-1]) / 2; out = np.zeros(61)
+    for i, p in enumerate(np.linspace(0, 6, 61)):
+        c = ((1 - mid) / mid * .05 / .95) ** p; w = s[1] - s[0]; out[i] = -spin * ((c * (2 * mid - 1)).sum() * w - .05 * .95) / (c.sum() * w + .05)
+    return out
 
 
 def settling(d):
@@ -41,7 +51,7 @@ def skim_table(powers=61, steps=50, points=400):
     return out, near
 
 
-SKIM, NEAR = skim_table()
+SKIM, NEAR = skim_table(); BEND = bend_table()
 
 
 @njit(cache=True, inline='always', error_model='numpy')
@@ -84,7 +94,7 @@ def minmod(a, b):
 @njit(cache=True, error_model='numpy')
 def face(kl, kr, hl, ul, vl, zl, hr, ur, vr, zr):
     """Flux between two states, and the pressure each side feels from the bed step between them."""
-    if kl == WATER and kr == WATER or kl == STAGE or kr == STAGE:
+    if kl == WATER and kr == WATER or kl in (STAGE, LAKE) or kr in (STAGE, LAKE):
         zf = max(zl, zr); a, c = max(hl + zl - zf, 0.), max(hr + zr - zf, 0.)
         m, n, t = hllc(a, ul, vl, c, ur, vr)
         return m, n + G / 2 * (hl * hl - a * a), n + G / 2 * (hr * hr - c * c), t
@@ -102,7 +112,7 @@ def rates(h, qx, qy, z, kind, dx, fx, fy, dh, dqx, dqy, still, lo, hi, work):
     for i in prange(nx):
         for j in range(max(lo[i] - 1, 0), min(hi[i] + 2, ny)):
             u[i, j] = v[i, j] = 0.; sx[i, j, :] = 0.; sy[i, j, :] = 0.
-            if h[i, j] > DRY and kind[i, j] in (WATER, STAGE):
+            if h[i, j] > DRY and kind[i, j] in (WATER, STAGE, LAKE):
                 u[i, j], v[i, j] = qx[i, j] / h[i, j], qy[i, j] / h[i, j]
             elif kind[i, j] == INFLOW:
                 u[i, j] = qx[i, j]
@@ -206,7 +216,7 @@ def over_weir(h, qx, qy, z, a, b, crest, length, coefficient, leak, dx, dt, pass
 
 
 @njit(parallel=True, cache=True, error_model='numpy', fastmath={'contract', 'reassoc', 'arcp', 'nsz'})
-def move_sand(h, qx, qy, z, kind, rough, m, bed, share, endless, d, ws, fx, fy, a, b, crest, passed, dx, dt, morph, porosity, skim, supply, table, near, gone, lo, hi):
+def move_sand(h, qx, qy, z, kind, rough, m, bed, share, endless, d, ws, fx, fy, a, b, crest, passed, dx, dt, morph, porosity, skim, supply, table, near, gone, lo, hi, bend, drift):
     """Carry, settle and pick up sand. m: sand held in the water, m; bed: loose sand on the ground by size, m of solid."""
     nx, ny, nk = m.shape; C, P, r = np.zeros_like(m), np.zeros_like(m), np.zeros_like(m); eq = np.zeros_like(m); f1, f2 = np.zeros((nx + 1, ny, nk)), np.zeros((nx, ny + 1, nk))
     for i in prange(nx):
@@ -243,23 +253,53 @@ def move_sand(h, qx, qy, z, kind, rough, m, bed, share, endless, d, ws, fx, fy, 
                 if kind[i, p] == WATER:
                     R = look(P[i, p, k], (z[i, o] - z[i, p]) / max(h[i, p], .05), table) if skim and kind[i, o] == WATER else 1.
                     f2[i, j, k] = q * C[i, p, k] * R
+    if bend > 0:
+        sx, sy = np.zeros((nx, ny)), np.zeros((nx, ny))             # drift, m2/s of water, before the sand's own share
+        for i in prange(1, nx - 1):
+            for j in range(max(lo[i], 1), hi[i] + 1):
+                if kind[i, j] != WATER or h[i, j] < 1:
+                    continue
+                g = np.zeros(4); good = True; u, v = qx[i, j] / h[i, j], qy[i, j] / h[i, j]
+                for c, (a1, b1) in enumerate(((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))):
+                    if kind[a1, b1] != WATER or h[a1, b1] < 1:
+                        good = False
+                fast = math.sqrt(u * u + v * v)
+                if not good or fast < .1:
+                    continue
+                ux, uy = (qx[i + 1, j] / h[i + 1, j] - qx[i - 1, j] / h[i - 1, j]) / (2 * dx), (qx[i, j + 1] / h[i, j + 1] - qx[i, j - 1] / h[i, j - 1]) / (2 * dx)
+                vx, vy = (qy[i + 1, j] / h[i + 1, j] - qy[i - 1, j] / h[i - 1, j]) / (2 * dx), (qy[i, j + 1] / h[i, j + 1] - qy[i, j - 1] / h[i, j - 1]) / (2 * dx)
+                turn = (u * u * vx - v * v * uy + u * v * (vy - ux)) / fast ** 3     # 1/radius, positive to the left, which is then the inside
+                push = bend * fast * h[i, j] * min(max(h[i, j] * turn, -.05), .05)
+                sx[i, j], sy[i, j] = -push * v / fast, push * u / fast
+        for i in prange(2, nx - 1):
+            for j in range(1, ny - 1):
+                if kind[i, j] == WATER and kind[i - 1, j] == WATER:
+                    q = (sx[i, j] + sx[i - 1, j]) * dt / 2; o = i - 1 if q > 0 else i
+                    for k in range(nk):
+                        f1[i, j, k] += q * C[o, j, k] * np.interp(P[o, j, k] * 10, np.arange(61.), drift)
+        for i in prange(1, nx - 1):
+            for j in range(2, ny - 1):
+                if kind[i, j] == WATER and kind[i, j - 1] == WATER:
+                    q = (sy[i, j] + sy[i, j - 1]) * dt / 2; o = j - 1 if q > 0 else j
+                    for k in range(nk):
+                        f2[i, j, k] += q * C[i, o, k] * np.interp(P[i, o, k] * 10, np.arange(61.), drift)
     for w in range(len(crest)):
         i, j, l, n = a[w, 0], a[w, 1], b[w, 0], b[w, 1]
         for k in range(nk):
             R = look(P[i, j, k], (crest[w] - z[i, j]) / max(h[i, j], .05), table) if skim else 1.
             s = min(passed[w] * C[i, j, k] * R / (dx * dx), .5 * m[i, j, k]); m[i, j, k] -= s; m[l, n, k] += s; gone[0, k] += s * dx * dx
-    for j in range(ny):                                             # in and out through the open ends
-        for k in range(nk):
-            for i in range(1, nx):
-                if kind[i - 1, j] == INFLOW:
-                    gone[1, k] += f1[i, j, k] * dx
-                if kind[i, j] == STAGE and kind[i - 1, j] == WATER:
-                    gone[2, k] += f1[i, j, k] * dx
-    for i in range(nx):
+    for i in range(1, nx):                                          # in and out through the open ends
         for j in range(1, ny):
-            if kind[i, j] == STAGE and kind[i, j - 1] == WATER:
-                for k in range(nk):
-                    gone[3, k] += f2[i, j, k] * dx
+            for one, two, f in ((kind[i - 1, j], kind[i, j], f1), (kind[i, j - 1], kind[i, j], f2)):
+                if (one == WATER) == (two == WATER):
+                    continue
+                other, sign = (two, 1.) if one == WATER else (one, -1.)
+                if other in (STAGE, LAKE):
+                    for k in range(nk):
+                        gone[2 if other == STAGE else 3, k] += sign * f[i, j, k] * dx
+                elif other == INFLOW:
+                    for k in range(nk):
+                        gone[1, k] -= sign * f[i, j, k] * dx
     for i in prange(1, nx - 1):
         for j in range(lo[i], hi[i] + 1):
             if kind[i, j] != WATER:
@@ -294,6 +334,7 @@ class River:
     porosity: float = .4
     supply: float = 1.               # sand arriving over what the flow can carry
     skim: bool = True
+    bend: float = 1.                 # strength of the drift of sand to the inside of bends; 0 leaves it out
     sand_rough: np.ndarray = None    # Manning n of grains and bedforms alone, which is what moves sand; plants and debris slow water without lifting any
 
     def __post_init__(self):
@@ -343,15 +384,18 @@ class River:
             if count % every == 0 or self.time >= end - 1e-9:
                 if morph and len(self.d):
                     move_sand(self.h, self.qx, self.qy, self.z, self.kind, self.sand_rough, self.m, self.bed, self.p, self.endless, self.d, self.ws, self.ax, self.ay, self.weir_from, self.weir_to, self.crest, self.passed,
-                              self.dx, self.since, morph, self.porosity, self.skim, self.supply, SKIM, NEAR, self.gone, lo, hi)
+                              self.dx, self.since, morph, self.porosity, self.skim, self.supply, SKIM, NEAR, self.gone, lo, hi, self.bend, BEND)
                 self.outflow = self._leaving(); self.ax[:] = 0; self.ay[:] = 0; self.passed[:] = 0; self.since = 0.
             if not math.isfinite(limit):
                 raise RuntimeError('The flow became unstable')
 
     def _leaving(self):
-        """Water leaving through the +x and +y open sides, m3/s."""
-        k = self.kind; x = (k[1:] == STAGE) & (k[:-1] == WATER); y = (k[:, 1:] == STAGE) & (k[:, :-1] == WATER)
-        return float(self.ax[1:-1][x].sum() * self.dx / self.since), float(self.ay[:, 1:-1][y].sum() * self.dx / self.since)
+        """Water leaving through the river end and to the lake, m3/s."""
+        k, out = self.kind, []
+        for end in (STAGE, LAKE):
+            x = np.where((k[:-1] == WATER) & (k[1:] == end), 1, 0) - np.where((k[1:] == WATER) & (k[:-1] == end), 1, 0); y = np.where((k[:, :-1] == WATER) & (k[:, 1:] == end), 1, 0) - np.where((k[:, 1:] == WATER) & (k[:, :-1] == end), 1, 0)
+            out.append(float(((self.ax[1:-1] * x).sum() + (self.ay[:, 1:-1] * y).sum()) * self.dx / self.since))
+        return tuple(out)
 
     @property
     def water(self):
