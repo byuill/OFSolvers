@@ -1,0 +1,122 @@
+{
+ "name": "Bonnet Carre Spillway, 2011 opening",
+ "status": "Reported structure and floodway sizes; simplified river. Heights in feet NGVD29, lengths in feet, flow in cubic feet a second unless the name says otherwise.",
+ "structure": {
+  "length": 7698,
+  "bays": 350,
+  "bay_width": 20,
+  "crests": [
+   [
+    176,
+    17.0
+   ],
+   [
+    174,
+    15.0
+   ]
+  ],
+  "coefficient_us": 3.6,
+  "leakage_share": 0.068,
+  "evidence": "sizes reported (USACE 2023). Coefficient fitted with the floodway roughness to 316,000 cfs through 330 bays at a gauge of about 22.3 ft. Leakage worked out from the first day of the 2020 opening. Crests assumed evenly mixed along the structure"
+ },
+ "floodway": {
+  "length": 30100,
+  "width_river": 7700,
+  "width_lake": 12400,
+  "ground_river": 12.0,
+  "ground_lake": 0.0,
+  "manning": 0.025,
+  "lake_level": 2.0,
+  "evidence": "sizes and ground reported (USACE 2023); roughness fitted to the peak flow; sand roughness and lake level assumed; roads, borrow pits and drainage channels left out",
+  "sand_manning": 0.02
+ },
+ "river": {
+  "width_m": 850,
+  "bed_m": -26.0,
+  "shape": 2.4,
+  "manning": 0.0245,
+  "slope": 3.9e-05,
+  "upstream_m": 8000,
+  "downstream_m": 14000,
+  "stage_site": 24.6,
+  "flow_site_m3s": 35400,
+  "batture_m": 200,
+  "batture_ground": 11.0,
+  "evidence": "assumed straight channel of about the right width, depth and capacity. Slope from 22 ft here and 17 ft at Carrollton. Replace with a survey"
+ },
+ "sand": {
+  "sizes_mm": [
+   0.125,
+   0.2,
+   0.3
+  ],
+  "share": [
+   0.2,
+   0.5,
+   0.3
+  ],
+  "evidence": "assumed mix about the 0.2 mm local and 0.27 mm upstream bed sand reported by Nittrouer (2013)"
+ },
+ "opening": {
+  "days": 42,
+  "bays": [
+   [
+    0,
+    0
+   ],
+   [
+    1,
+    28
+   ],
+   [
+    6,
+    330
+   ],
+   [
+    33,
+    330
+   ],
+   [
+    42,
+    0
+   ]
+  ],
+  "evidence": "opened 9 May, 330 bays by 15 May, closing 11 to 20 June (USACE). First-day count and straight lines between are assumed"
+ },
+ "river_flow_m3s": {
+  "points": [
+   [
+    0,
+    37000
+   ],
+   [
+    6,
+    44000
+   ],
+   [
+    20,
+    44000
+   ],
+   [
+    33,
+    38000
+   ],
+   [
+    42,
+    31000
+   ]
+  ],
+  "evidence": "assumed shape. The peak is what the 316,000 cfs over the weir plus the 35,400 m3/s held past New Orleans needs; the USGS peak at Baton Rouge was 40,500"
+ },
+ "observed": {
+  "peak_flow_m3s": 8950,
+  "mean_flow_m3s": 6010,
+  "sand_in_m3": 4900000.0,
+  "sand_share": [
+   0.31,
+   0.46
+  ],
+  "river_deposit_t": 9100000.0,
+  "river_deposit_reach_m": 13000
+ }
+}

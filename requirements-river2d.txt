@@ -1,0 +1,5 @@
+# Two-dimensional river and spillway model.
+numpy>=1.24,<3
+scipy>=1.10,<2
+numba>=0.59,<1
+matplotlib>=3.7,<4
