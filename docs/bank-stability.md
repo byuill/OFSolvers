@@ -1,7 +1,7 @@
 # Bank stability and toe erosion
 
-Status, 27 December 2026. **Experimental.** Checked against exact solutions, not against a real bank or the
-BSTEM spreadsheet itself.
+Status, 27 December 2026. **Experimental.** Checked against exact solutions, and once against
+[surveyed retreat at Freshwater Bayou](freshwater-bayou.md#bank-model-check). Not checked against the BSTEM spreadsheet.
 
 This works in the manner of the USDA's Bank Stability and Toe Erosion Model (BSTEM), but it is written from the published
 equations and is a separate program. The main difference is time: it follows the water levels of the flow models
@@ -33,12 +33,23 @@ python bank_stability.py movie bank-results bank.mp4
 | `levels` | A table of time, level and stress |
 | `csv` | Time, level, and stress in Pa. Write "hours" in the time heading for hours, or "current m/s" in the third for speed |
 | `vessel` | A finished vessel run: level and bank stress as the hull goes by, then still water for `gap` seconds |
+| `fleet` | Several finished vessel runs in one canal, each with its number of passages a day |
 | `tide` | A finished run with a tide: the tidal day, plus `per_day` vessels, each with the 3D result of the nearest stage |
 | `lock` | Levels of a finished lock run: `ahead`, `astern` or `chamber` |
 | `openfoam` | Level and speed at one spot from every saved time of any OpenFOAM case with a free surface |
 
 A 3D run lasts minutes, so `repeats` plays the record again and again. `each` multiplies the wear only, not the
 water table or the safety factor. For example, 30 plays of a tidal day with `each` 12 stand for about a year of wear.
+
+### Matching a measured bank
+
+```bash
+python bank_stability.py fit BANK.json bank-results --rate 2.7
+```
+
+This finds the `wear` factor that gives a measured retreat in metres a year, for the ground above still water. Everything the
+model leaves out ends up in that number, so a factor far from 1 is a warning, not a soil property. The app has a button for it on
+the **Time** page.
 
 **Use the new shape on the Vessels page** sends the bank back, so the next flow run uses it.
 
@@ -65,8 +76,8 @@ stresses from the gentler canal, so treat it as an illustration.
 
 ## Limits
 
-- **Soil values decide the answer.** Strengths offered are medians from a USDA report. Critical stresses and the marsh soil
-  are placeholders. Test your site before using results for a decision.
+- **Soil values decide the answer.** Strengths offered are medians from a USDA report. Most critical stresses and the soft
+  marsh are placeholders. `Chenier Plain marsh` uses published values from near Pecan Island, but its strength comes from vane tests elsewhere. Test your site before using results for a decision.
 - Curved slides are parts of circles. A thin weak layer can guide a slide along another shape, which is not searched for.
 - A slide that passes under the bed is reported, but the bank is not redrawn for it. Results after that are less certain.
 - `firm` sets how deep curved slides can go below the bed. In soft ground it can change the answer a lot.
@@ -81,4 +92,6 @@ stresses from the gentler canal, so treat it as an illustration.
 
 - [USDA-ARS, Bank Stability Model](https://www.ars.usda.gov/Research/docs.htm?docid=5044)
 - [USDA-ARS NSL Report 77](https://www.ars.usda.gov/ARSUserFiles/60600500/NSL%20Report%2077-Final.pdf), section 3: equations, erodibility relation and strength table
+- [French (2020)](https://www.lacoast.gov/crms/crms_public_data/publications/French%20thesis%202020.pdf): marsh bulk density and critical stress near Pecan Island, the stress estimated from density
+- [NOAA project report](https://repository.library.noaa.gov/view/noaa/45856/noaa_45856_DS1.pdf), quoting Turner (2010) on vane strength of marsh
 - [Safety factor equation and site values at Goodwin Creek](https://uwe-repository.worktribe.com/OutputFile/1007573)

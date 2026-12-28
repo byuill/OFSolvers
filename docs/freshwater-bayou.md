@@ -1,7 +1,7 @@
 # Freshwater Bayou Canal: first application
 
-**Status, 25 December 2026: screening hindcast from public records.** No site measurements
-have been used yet, and no 3-D simulation of this canal has been run. Use it to compare options
+**Status, 27 December 2026: screening hindcast from public records, plus a first 3D check of the bank.** No site
+measurements have been used yet. Use it to compare options
 and plan fieldwork, not to set policy or design protection.
 
 ```bash
@@ -53,6 +53,40 @@ already runs 13–39% under the recent survey.
 **The 2025 deepening matters through speed.** In the shallower channel, large boats were held back
 by the water depth. If they now run faster, retreat could be about three times larger. If they
 do not, the deeper channel changes wake erosion little and reduces drawdown.
+
+## Bank model check
+
+```bash
+python docs/validation/freshwater-bayou/bank_check.py work/
+```
+
+Four 3D passages in the canal as built (53 m wide, 3.7 m deep) drive the [bank model](bank-stability.md) for a year,
+with 15,826 passages and published marsh soil. **Nothing was fitted.**
+
+| | Retreat, m a year for one bank |
+| --- | ---: |
+| Model, ground above still water | 1.5 |
+| Model, first metre below still water | 3.1 |
+| Widths reported for 1967 and 1990 | 2.7 |
+| Reported average, 1968–1992 | 3.8 |
+| East bank survey, 1995–2001 | 3.0 (2.0–3.4) |
+
+The size is right, which is encouraging. It is not proof, because the answer moves a lot with numbers nobody has measured here:
+
+| Change | Above water | First metre below |
+| --- | ---: | ---: |
+| Erodibility divided by 3 | 0.0 | 1.1 |
+| Erodibility times 3 | 7.4 | 8.8 |
+| Critical stress 0.1 instead of 0.2 Pa | 2.2 | 3.4 |
+| Critical stress 0.5 Pa | 0.8 | 2.2 |
+| Flow stress 20% lower | 0.9 | 2.4 |
+
+- **Erodibility is the weak point.** It comes from a general USDA relation, used here below the stresses it is usually applied to.
+- **Vessel speeds are assumed:** 80% of what the canal allows, or the hindcast speed if lower. Fleet mix is assumed too.
+- Short wakes are too fine for the 3D mesh, so this counts drawdown and return flow only. Wind, storms and rising sea level are left out.
+- The canal kept its 1967 width for the year. Retreat should slow as it widens, and the later surveys were in a much wider canal.
+
+**Best next measurement:** erosion tests (a jet or flume) on a few cores from the bank.
 
 ## Inputs
 

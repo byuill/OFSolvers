@@ -246,6 +246,10 @@ These lock figures predate two fixes, one of them a chamber floor raised by one 
 **Salt wedge**, 25 g/kg against fresh water, 4 m deep: the front ran at about 0.41 √(g′h), against 0.50 for ideal flow
 without friction. Expect exchange to be slightly slow. Salt was conserved to within 0.1 kg in 73 t.
 
+**Salt results before 27 December 2026 were too low.** The pressure solver could stop after a single pass, or none, which held the salt wedge back. In
+`lock-salt.json` the salt reaching the fresher side rose from 8.7 to 10.0 t once this was fixed. Halving the step now changes the salt entering the
+chamber by 1.3%. Vessel sinkage was hardly affected (under 0.5%).
+
 **Reshaping** (`barge-reshaping.json`), placeholder soil, 3,000 barges a year for 10 years: the bed scours under the
 sailing line, then slows as the canal deepens. Width went from 45.0 to 45.4 m. A coarser choice of steps gave
 45.5 m and a section 1 m² larger, out of 162 m². No bank failed in that run.
@@ -264,18 +268,22 @@ Total solver-run time on two cores, for the same cases:
 | Tanker, middle speed | 1,578 s | 266 s |
 | Barge | not timed | 115 s |
 | Barge through a tidal day, four stages | 30 min or more | 11 min |
+| Boat through a full lockage | 956 s | 474 s |
+| Filling a chamber | 144 s | 83 s |
+| Salt through a lock, 10 minutes | 1,075 s | 464 s |
 
 The tidal "before" figure is from earlier the same day. What changed:
 
 - **Gradual start.** The vessel now gets up to speed smoothly over about three hull lengths of long-wave travel. A sudden start left the
   tanker's canal sloshing, which moved its sinkage by about 20 cm for minutes. Now that is about 2 cm.
-- **Longer steps** without a lock or sediment. Sinkage changed by about 1% or less in like-for-like runs.
+- **Longer steps.** Sinkage changed by about 1% or less in like-for-like runs. With a lock, the chamber's final level stayed
+  within 1 cm and the boat's final rise within 2 mm.
 - **Shorter canal**: 1 hull length ahead and 1.3 astern. Sinkage changed by 0.3%. Going shorter still moved the
   water fall at the bank by 7%, so avoid that.
 - **Better first guesses.** Each tidal stage starts from the sinkage of the one before.
 
-A tidal run that is interrupted carries on from its last finished stage if the settings are the same. Lock and
-sediment runs keep the shorter steps, so they are no faster.
+A tidal run that is interrupted carries on from its last finished stage if the settings are the same. The sediment
+stage after a vessel passage keeps shorter steps.
 
 ## Limits
 

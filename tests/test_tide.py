@@ -105,7 +105,7 @@ def test_tide_round_trip_and_limits():
 
 def test_older_files_and_steps():
     assert v.from_dict({'iterations': 500}).time_step == pytest.approx(.3 * 1. / 1.8)
-    assert lock_case().time_step == pytest.approx(.08 / .5)
+    assert lock_case().time_step == pytest.approx(.16 / .5)
     assert v.first_guess(v.Case()) == pytest.approx(.9 * v.Case().theory()['drawdown']) and v.first_guess(v.Case(attitudes=1)) == 0
 
 

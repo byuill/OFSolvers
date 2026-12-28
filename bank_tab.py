@@ -9,7 +9,7 @@ from pathlib import Path
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                              QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 import bank_stability as bs
@@ -27,10 +27,11 @@ WATER = [('water_table', 'Water table far inland (m above still water)', 0, -50,
 EXTRA = [('crack', 'Tension crack depth (m)', 0, 0, 20, 2, '', 1), ('roots', 'Extra cohesion from roots (kPa)', 0, 0, 100, 2, '', 1), ('root_depth', 'Root depth (m)', .5, 0, 10, 2, '', 1),
          ('surcharge', 'Load on the bank top (kPa)', 0, 0, 500, 1, 'Traffic, spoil or a levee', 1),
          ('firm', 'Depth of soft ground below the bed (m)', 5, 0, 100, 1, 'Deep curved slides stop at firm ground', 1)]
-SOURCES = [('Levels typed here', 'levels'), ('Level file (CSV)', 'csv'), ('3D vessel passage', 'vessel'), ('Tidal day, with vessels passing', 'tide'), ('Lock run', 'lock'), ('Any saved OpenFOAM case', 'openfoam')]
+SOURCES = [('Levels typed here', 'levels'), ('Level file (CSV)', 'csv'), ('3D vessel passage', 'vessel'), ('Mixed fleet of 3D vessel runs', 'fleet'), ('Tidal day, with vessels passing', 'tide'), ('Lock run', 'lock'), ('Any saved OpenFOAM case', 'openfoam')]
 HINTS = {'levels': 'Times in hours. Stress is what the flow puts on the bank; 0 if you do not know it.',
          'csv': 'Columns: time in seconds or dates, level in m, then stress in Pa. Put "hours" in the time heading for hours, and "current m/s" in the third for speed.',
          'vessel': 'Uses the finished run on the Vessels page: the fall in water and the stress on the bank as the vessel goes by.',
+         'fleet': 'One vessel run on each line: its results folder, a comma, then vessels a day. All runs must share one canal.',
          'tide': 'Uses a finished run with a tide on the Vessels page. Each passing vessel brings the 3D result of the nearest stage of the tide.',
          'lock': 'Uses the water levels of a finished lock run on the Vessels page.',
          'openfoam': 'Reads the water level and speed at one spot from every saved time of a case with a free surface.'}
@@ -149,6 +150,8 @@ class BankTab(QWidget):
         self.file = QLineEdit(); self.file.textChanged.connect(self.changed); pick = QPushButton('Choose file'); pick.clicked.connect(self.choose_file); inner = block('csv'); inner.addRow('File', self.file); inner.addRow(pick)
         add_fields(block('vessel'), [('gap', 'Time between vessels (minutes)', 60, .1, 1e5, 1, 'The water is still in between, so the bank can drain')], self.values, self.changed)
         add_fields(block('tide'), [('per_day', 'Vessels a day', 10, 0, 500, 1, 'Spread evenly through the day')], self.values, self.changed)
+        self.fleet = QPlainTextEdit(); self.fleet.setPlaceholderText('../crewboat/vessel-results, 15'); self.fleet.setMaximumHeight(120); self.fleet.textChanged.connect(self.changed)
+        pick = QPushButton('Add a results folder'); pick.clicked.connect(self.add_run); inner = block('fleet'); inner.addRow(self.fleet); inner.addRow(pick)
         self.side = QComboBox()
         for label, key in (('Ahead of the lock', 'ahead'), ('In the chamber', 'chamber'), ('Astern of the lock', 'astern')):
             self.side.addItem(label, key)
@@ -164,6 +167,10 @@ class BankTab(QWidget):
         page = self._page('Time'); form = self._group(page, 'Playing the water record', [
             ('repeats', 'Play the record (times)', 1, 1, 10000, 0, 'A 3D run lasts minutes. Play it again and again to cover days'),
             ('each', 'Wear counted for each play (times)', 1, .001, 1e5, 3, 'Speeds up erosion only: 30 makes one day wear the bank like 30')])
+        fit = self._group(page, 'Match a measured bank', [('wear', 'Wear factor', 1, 0, 1e5, 4, 'Multiplies the wear. 1 trusts the soil table'),
+                                                         ('rate', 'Measured retreat (m a year)', 2, .001, 1000, 3, 'From surveys or dated air photos')])
+        self.fit_button = QPushButton('Find the wear factor for this retreat'); self.fit_button.clicked.connect(self.fit); fit.addRow(self.fit_button)
+        self.fit_text = QLabel('This runs the bank several times. The answer appears in the log and here.'); self.fit_text.setWordWrap(True); fit.addRow(self.fit_text)
         note = QLabel('The water table and safety factor follow the record in its own time, down to the seconds of a passing vessel. Only wear is multiplied. Keep the wear per play to a few centimetres.'); note.setWordWrap(True); form.addRow(note)
         form = self._group(page, 'What may happen'); self.curved, self.erosion, self.failures = QCheckBox('Deep curved slides, common in soft marsh and clay'), QCheckBox('Water wears the bank face'), QCheckBox('Blocks fall away when the safety factor drops below 1')
         for box in (self.curved, self.erosion, self.failures):
@@ -181,24 +188,53 @@ class BankTab(QWidget):
     def settings(self):
         v = {k: b.value() for k, b in self.values.items()}; key = self.source.currentData()
         bank = {f[0]: float(f'{v[f[0]] * f[7]:.10g}') for f in WATER + EXTRA}
-        bank.update(face=self.face.read(), soils=self.soils.read(), manning=v['manning'], curved=self.curved.isChecked(), erosion=self.erosion.isChecked(), failures=self.failures.isChecked())
+        bank.update(face=self.face.read(), soils=self.soils.read(), manning=v['manning'], wear=v['wear'], curved=self.curved.isChecked(), erosion=self.erosion.isChecked(), failures=self.failures.isChecked())
         water = dict(source=key, **{'levels': lambda: dict(points=[(round(3600 * t, 3), z, s) for t, z, s in self.points.read()]), 'csv': lambda: dict(file=self.file.text()),
-                                    'vessel': lambda: dict(gap=60 * v['gap']), 'tide': lambda: dict(per_day=v['per_day']), 'lock': lambda: dict(side=self.side.currentData()),
+                                    'vessel': lambda: dict(gap=60 * v['gap']), 'fleet': lambda: dict(runs=self.runs()), 'tide': lambda: dict(per_day=v['per_day']), 'lock': lambda: dict(side=self.side.currentData()),
                                     'openfoam': lambda: dict(folder=self.folder.text() or '.', y=v['spot_y'], x=v['spot_x'], z_offset=v['z_offset'])}[key]())
         return dict(bank=bank, water=water, repeats=int(v['repeats']), each=v['each'])
+
+    def runs(self):
+        out = []
+        for line in filter(str.strip, self.fleet.toPlainText().splitlines()):
+            folder, _, number = line.rpartition(',')
+            try:
+                out.append((folder.strip(), float(number)))
+            except ValueError:
+                out.append(('', 0))
+            if not folder.strip() or not 0 < out[-1][1] < math.inf:
+                raise ValueError(f'Fleet line "{line}" needs a folder, a comma and vessels a day')
+        return out
+
+    def add_run(self):
+        path = QFileDialog.getExistingDirectory(self, 'Finished vessel results', self.case_dir)
+        if path:
+            self.fleet.appendPlainText(f'{path}, 1')
+
+    def fit(self):
+        if self.save():
+            self.command_requested.emit([sys.executable, str(ROOT / 'bank_stability.py'), 'fit', CASE_FILE, RESULTS, '--rate', f"{self.values['rate'].value():g}"], 'bank_fit')
+
+    def showEvent(self, event):
+        super().showEvent(event); file = Path(self.case_dir or '.') / RESULTS / 'fit.json'
+        if self.case_dir and file.is_file():
+            try:
+                q = bs.load(file); self.fit_text.setText(f"Last fit: a wear factor of {q['wear']:.3g} gives {q['gives']:.2f} m a year, for {q['measured']:g} measured." + ('' if q['close'] else ' That is not a close match.'))
+            except (OSError, ValueError, KeyError):
+                pass
 
     def show_case(self, data):
         self.loading = True; bank, water = bs.bank_from(data.get('bank', {})), dict(data.get('water', {}))
         self.face.show_rows(bank.face); self.soils.show_soils(bank.soils)
         for f in WATER + EXTRA:
             self.values[f[0]].setValue(getattr(bank, f[0]) / f[7])
-        for key, value in (('manning', bank.manning), ('repeats', data.get('repeats', 1)), ('each', data.get('each', 1)), ('gap', water.get('gap', 3600) / 60), ('per_day', water.get('per_day', 10)),
+        for key, value in (('manning', bank.manning), ('wear', bank.wear), ('repeats', data.get('repeats', 1)), ('each', data.get('each', 1)), ('gap', water.get('gap', 3600) / 60), ('per_day', water.get('per_day', 10)),
                            ('spot_y', water.get('y', 0)), ('spot_x', water.get('x') or 0), ('z_offset', water.get('z_offset', 0))):
             self.values[key].setValue(value)
         self.curved.setChecked(bank.curved); self.erosion.setChecked(bank.erosion); self.failures.setChecked(bank.failures)
         if water.get('points'):
             self.points.show_rows([(p[0] / 3600, p[1], p[2] if len(p) > 2 else 0.) for p in water['points']])
-        self.file.setText(water.get('file', '')); self.folder.setText(water.get('folder', '.')); self.side.setCurrentIndex(self.side.findData(water.get('side', 'ahead')))
+        self.fleet.setPlainText('\n'.join(f'{f}, {n:g}' for f, n in water.get('runs', ()))); self.file.setText(water.get('file', '')); self.folder.setText(water.get('folder', '.')); self.side.setCurrentIndex(self.side.findData(water.get('side', 'ahead')))
         self.source.setCurrentIndex(self.source.findData(water.get('source', 'levels')))
         self.loading = False; self._toggle(); self.refresh()
 

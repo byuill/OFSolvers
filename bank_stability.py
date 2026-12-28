@@ -3,6 +3,7 @@
 
     python bank_stability.py run BANK.json RESULTS_FOLDER
     python bank_stability.py movie RESULTS_FOLDER bank.mp4
+    python bank_stability.py fit BANK.json RESULTS_FOLDER --rate 2.7      # match a measured retreat, m a year
 
 An independent model in the manner of the USDA-ARS Bank Stability and Toe Erosion Model (BSTEM); it is not
 that program. At each moment of a water-level record it works out:
@@ -61,6 +62,9 @@ SOILS = {'Gravel': Soil('Gravel', cohesion=0., friction=36., weight=20., critica
          'Sand': Soil('Sand', cohesion=.4, friction=30.3, weight=18.5, critical=.3),
          'Loam': Soil('Loam', cohesion=4.3, friction=26.6, weight=18., critical=1.),
          'Clay': Soil('Clay'),
+         # Unit weight and critical stress: marsh platform near Pecan Island (French 2020; stress estimated there from bulk density).
+         # Cohesion: middle of the 3-6 kPa vane strengths Turner (2010) found below 20 cm in marsh, taken as undrained.
+         'Chenier Plain marsh': Soil('Chenier Plain marsh', cohesion=4.5, friction=0., weight=11.8, suction_angle=0., critical=.2),
          'Soft marsh (placeholder)': Soil('Soft marsh (placeholder)', cohesion=2.5, friction=20., weight=13., suction_angle=10., critical=.3)}
 
 
@@ -81,6 +85,7 @@ class Bank:
     curved: bool = True              # also search deep curved slides, which pass below the toe in soft ground
     firm: float = 5.                 # depth of the lowest soil below the bed before firm ground, m
     erosion: bool = True             # wear the face down
+    wear: float = 1.                 # multiplies the wear; fit it to a measured retreat
     failures: bool = True            # let failed blocks fall away; otherwise only report the safety factor
 
     def __post_init__(self):
@@ -88,7 +93,7 @@ class Bank:
         require(len(self.face) > 1 and all(b > a for a, b in zip(z, z[1:])), 'Bank points must rise from the toe to the top')
         require(self.soils, 'Give at least one soil layer')
         require(self.far > 1 and self.conductivity > 0 and 0 < self.drainable < 1 and self.manning > 0, 'Check the water table distance, conductivity, drainable share and roughness')
-        require(min(self.firm, self.suction, self.crack, self.roots, self.root_depth, self.surcharge) >= 0, 'Suction, crack, roots, load and depth to firm ground cannot be negative')
+        require(min(self.wear, self.firm, self.suction, self.crack, self.roots, self.root_depth, self.surcharge) >= 0, 'Suction, crack, roots, load, wear and depth to firm ground cannot be negative')
         require(self.crack < .9 * (z[-1] - z[0]), 'The tension crack is as deep as the bank')
 
 
@@ -102,6 +107,7 @@ class Record:
     current: np.ndarray = None       # m/s, used when there is no stress
     source: str = ''
     notes: list = field(default_factory=list)
+    count: np.ndarray = None         # how many times over each interval wears the bank, for a mixed fleet
 
     def __post_init__(self):
         self.time, self.level = np.asarray(self.time, float), np.asarray(self.level, float)
@@ -392,7 +398,7 @@ def simulate(bank, record, repeats=1, each=1., frames=120, progress=None):
         i = n % steps; dt = span[i + 1] - span[i]; now = (n // steps) * span[-1] + span[i + 1]; level = record.level[i + 1]
         s.seep(level, dt)
         if bank.erosion:
-            before = s.y; eroded += s.wear((stress[i] + stress[i + 1]) / 2, dt * each); fastest = max(fastest, float((s.y - before).max()))
+            before = s.y; eroded += s.wear((stress[i] + stress[i + 1]) / 2, dt * each * bank.wear * (1. if record.count is None else record.count[i + 1])); fastest = max(fastest, float((s.y - before).max()))
         moved = abs(level - checked[0]) > .01 or abs(s.table - checked[1]).max() > .02 or abs(s.y - checked[2]).max() > .002
         if moved or n == total - 1:
             weak = s.weakest(level); checked = (level, s.table.copy(), s.y.copy())
@@ -477,6 +483,23 @@ def from_vessel(folder, gap=3600.):
                   source='3D vessel passage', notes=[f"One passage of {t[-1]:.0f} s, then {gap / 60:.0f} minutes of still water."])
 
 
+def from_fleet(runs, base='.'):
+    """One passage of each run in turn, spaced as they come in a day; each wears the bank as often as it really passes."""
+    runs = [(str(f), float(n)) for f, n in runs]; require(runs and all(n > 0 for _, n in runs), 'Give each vessel run a number of passages a day')
+    total = sum(n for _, n in runs); gap = 86400 / total; seen = []
+    for f, _ in runs:
+        require((Path(base) / f / 'attitudes.json').is_file(), f'No finished vessel run in {f}'); seen.append(passage(Path(base) / f, 41))
+    depth = seen[0]['case'].depth; require(all(abs(p['case'].depth - depth) < .01 * depth for p in seen), 'The vessel runs must share one canal')
+    long = max(p['time'][-1] for p in seen); require(gap > 1.2 * long, f'With {total:.0f} vessels a day the passages overlap')
+    rows = np.linspace(-depth, max(p['z'][-1] for p in seen), 40); time, level, stress, count = [], [], [], []
+    for i, ((_, n), p) in enumerate(zip(runs, seen)):
+        quiet = p['time'][-1] + np.geomspace(1., max(gap - p['time'][-1] - 1., 2.), 6)
+        time += [i * gap + p['time'], i * gap + quiet]; level += [p['level'], np.zeros(6)]
+        stress += [np.array([np.interp(rows, p['z'], q) for q in p['stress']]), np.zeros((6, len(rows)))]; count += [np.full(len(p['time']) + 6, n / total * len(runs))]
+    return Record(np.concatenate(time), np.concatenate(level), np.vstack(stress), rows, source='Fleet of 3D vessel passages', count=np.concatenate(count),
+                  notes=[f"{total:.1f} passages a day. Each play of the record stands for {len(runs)} of them, or {len(runs) * gap / 3600:.2g} hours."])
+
+
 def from_tide(folder, per_day=10., step=600.):
     """A tidal day with vessels passing at even intervals; each brings the 3D result of the nearest stage of the tide."""
     folder = Path(folder); d = json.loads((folder / 'tide.json').read_text()); day = d['day']
@@ -557,7 +580,7 @@ def from_openfoam(folder, y, x=None, z_offset=0., manning=.025):
     return Record(t - t[0], level + z_offset, current=speed, source=f'OpenFOAM case at y = {y:g} m', notes=['Stress comes from the depth-averaged speed and Manning roughness.'])
 
 
-SOURCES = ('levels', 'csv', 'vessel', 'tide', 'lock', 'openfoam')
+SOURCES = ('levels', 'csv', 'vessel', 'fleet', 'tide', 'lock', 'openfoam')
 
 
 def water(settings, base='.'):
@@ -571,6 +594,8 @@ def water(settings, base='.'):
         return Record(t, np.interp(t, rows[:, 0], rows[:, 1]), np.interp(t, rows[:, 0], rows[:, 2]) if rows.shape[1] == 3 else None, source='Typed levels')
     if kind == 'csv':
         return from_csv(base / q['file'])
+    if kind == 'fleet':
+        return from_fleet(q.get('runs', ()), base)
     folder = base / q.get('folder', 'vessel-results')
     if kind == 'openfoam':
         return from_openfoam(folder, q['y'], q.get('x'), q.get('z_offset', 0.))
@@ -643,6 +668,31 @@ def run(path, folder):
     return result
 
 
+def edge_rate(result):
+    """Retreat of the ground above still water, where surveys see the bank, in m a year of real time."""
+    z, back = np.array(result['z']), np.array(result['end']) - np.array(result['start']); dry = z > min(0., z[-1] - .2)
+    years = result['history']['time'][-1] * result['each'] / (86400 * 365.25)
+    return float(back[dry].mean() / years)
+
+
+def fit(path, folder, rate, rounds=9):
+    """Find the wear factor that gives a measured retreat. Everything the model leaves out ends up in this number."""
+    path, folder = Path(path), Path(folder); data = load(path); bank = bank_from(data.get('bank', {})); require(rate > 0, 'The measured retreat must be above zero')
+    record = water(data.get('water', {}), path.parent); go = lambda f: edge_rate(simulate(replace(bank, erosion=True, wear=f), record, int(data.get('repeats', 1)), float(data.get('each', 1.)), frames=2))
+    low = high = None; f = 1.; tried = []
+    for _ in range(rounds):
+        got = go(f); tried.append((f, got)); print(f'wear factor {f:.3g}: {got:.3g} m a year', flush=True)
+        if abs(got / rate - 1) < .05:
+            break
+        low, high = (f, high) if got < rate else (low, f)
+        f = math.sqrt(low * high) if low and high else f * (min(max(rate / got, 1.5), 20) if got > 0 else 10) if got < rate else f / min(max(got / rate, 1.5), 20)
+    f, got = min(tried, key=lambda q: abs(math.log(max(q[1], 1e-9) / rate))); folder.mkdir(parents=True, exist_ok=True)
+    out = dict(wear=f, gives=got, measured=rate, first=tried[0][1], close=abs(got / rate - 1) < .15); (folder / 'fit.json').write_text(json.dumps(out) + '\n')
+    print(f"Use a wear factor of {f:.3g}: the bank then retreats {got:.2f} m a year against {rate:g} measured." + ('' if out['close'] else ' It does not match closely, because the bank retreats in jumps as blocks fall.')
+          + f" With a factor of 1 it was {tried[0][1]:.2g}.", flush=True)
+    return out
+
+
 def spell(seconds):
     for size, name in ((86400 * 365.25, 'years'), (86400, 'days'), (3600, 'hours'), (60, 'minutes')):
         if seconds >= 1.5 * size:
@@ -666,6 +716,8 @@ def summary(r):
     if falls:
         lines.append(f"{len(falls)} block{'s fall' if len(falls) > 1 else ' falls'}, the first {spell(falls[0]['time'])} in; {h['fallen'][-1]:.2f} m² in all.")
     lines.append(f"The water wears away {h['eroded'][-1]:.3g} m² and the bank top moves back {h['top'][-1]:.2f} m.")
+    if h['time'][-1] * r['each'] > 20 * 86400:
+        lines.append(f"Above the water the bank moves back {edge_rate(r):.2g} m a year.")
     if r['repeats'] > 1 or r['each'] != 1:
         lines.append(f"The record was played {r['repeats']} times" + (f", each standing for {r['each']:g}" if r['each'] != 1 else '') + '.')
     return '\n'.join(lines + r['notes'])
@@ -726,7 +778,10 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     p = sub.add_parser('run'); p.add_argument('case'); p.add_argument('folder'); p.add_argument('--figure', help='also save a picture here')
     p = sub.add_parser('movie'); p.add_argument('folder'); p.add_argument('output')
+    p = sub.add_parser('fit'); p.add_argument('case'); p.add_argument('folder'); p.add_argument('--rate', type=float, required=True, help='measured retreat, m a year')
     a = parser.parse_args()
+    if a.action == 'fit':
+        fit(a.case, a.folder, a.rate); return
     if a.action == 'movie':
         movie(a.folder, a.output); return
     run(a.case, a.folder)

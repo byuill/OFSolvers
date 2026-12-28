@@ -196,3 +196,30 @@ def test_quick_curved_search_matches_a_dense_one():
             f, area = s.curve(level, out, 4.6 * np.geomspace(.03, 2.6, 30)[:, None], np.linspace(.02, .48, 30)[None])
             least = min(least, np.where(area > .01 * 4.6 ** 2, f, np.inf).min())
         assert s.weakest_curve(level)[0] <= 1.02 * least
+
+
+def fake_passage(depth, stress):
+    import vessel_case as vc
+    t = np.linspace(0, 60, 31); return dict(time=t, level=-depth * np.sin(np.pi * t / 60), z=np.linspace(-4, .05, 9), stress=np.full((31, 9), stress), case=vc.Case())
+
+
+def test_fleet_wears_by_how_often_each_vessel_passes(tmp_path, monkeypatch):
+    for n in 'ab':
+        (tmp_path / n).mkdir(); (tmp_path / n / 'attitudes.json').write_text('[]')
+    monkeypatch.setattr(b, 'passage', lambda folder, points: fake_passage(*dict(a=(.1, 2.5), b=(.2, 1.5))[folder.name]))
+    r = b.water(dict(source='fleet', runs=[('a', 30), ('b', 10)]), tmp_path)
+    bank = replace(upright(4.6, b.Soil(cohesion=80., critical=.5, erodibility=1e-6)), face=((22.5, -4.), (22.5, .6)), water_table=0.)
+    out = b.simulate(bank, r, repeats=3); back = np.array(out['end']) - np.array(out['start']); low = np.array(out['z']) < -.5
+    a_day = 1e-6 * 60 * (30 * 2. + 10 * 1.)                         # each passage: 60 s at (stress - critical)
+    assert np.allclose(back[low], a_day * out['history']['time'][-1] / 86400, rtol=.03)
+    with pytest.raises(ValueError, match='overlap'):
+        b.from_fleet([('a', 2000)], tmp_path)
+    with pytest.raises(ValueError, match='No finished'):
+        b.from_fleet([('c', 1)], tmp_path)
+
+
+def test_fit_finds_the_wear_factor(tmp_path):
+    f = tmp_path / 'bank.json'
+    f.write_text(json.dumps(dict(bank=dict(face=[[20, -3], [20, 1]], curved=False, soils=[dict(cohesion=60., critical=.5, erodibility=1e-8)]), water=dict(source='levels', points=[[0, .9, 2.5], [36000, .9, 2.5]]), repeats=2, each=100)))
+    q = b.fit(f, tmp_path / 'out', 3.); assert q['close'] and q['gives'] == pytest.approx(3., rel=.05) and (tmp_path / 'out/fit.json').is_file()
+    one = 1e-8 * 2 * 86400 * 365.25 * .9; assert q['first'] == pytest.approx(one, rel=.1) and q['wear'] == pytest.approx(3 / one, rel=.1)

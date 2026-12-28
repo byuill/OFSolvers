@@ -82,8 +82,8 @@ Choose **Bank stability** in the sidebar to see whether a bank stands or falls a
 | Page | What you set |
 | --- | --- |
 | Bank and soil | Bank shape, soil layers, water table, cracks, roots and loads |
-| Channel water | Levels from a table, a file, a vessel, tide or lock run, or any saved OpenFOAM case with a free surface |
-| Time | How often to play the water record, how much wear each play stands for, and what may fail |
+| Channel water | Levels from a table, a file, a vessel, mixed fleet, tide or lock run, or any saved OpenFOAM case with a free surface |
+| Time | How often to play the water record, how much wear each play stands for, what may fail, and a fit to a measured retreat |
 
 **Show results** draws the weakest moment. Move the time slider to step through the run. **Use the new shape on
 the Vessels page** sends the changed bank back for the next flow run. See the

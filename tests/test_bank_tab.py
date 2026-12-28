@@ -25,7 +25,7 @@ def dialogs(monkeypatch):
 def test_settings_round_trip_for_every_source(qapp):
     tab = BankTab()
     for _, key in SOURCES:
-        tab.source.setCurrentIndex(tab.source.findData(key)); tab.file.setText('levels.csv'); tab.values['gap'].setValue(20); tab.values['spot_y'].setValue(3)
+        tab.source.setCurrentIndex(tab.source.findData(key)); tab.file.setText('levels.csv'); tab.fleet.setPlainText('a b/run, 3\nrun2, 1.5'); tab.values['gap'].setValue(20); tab.values['spot_y'].setValue(3)
         data = json.loads(json.dumps(tab.settings())); other = BankTab(); other.show_case(data)
         assert json.loads(json.dumps(other.settings())) == data and data['water']['source'] == key
         assert [n for n, b in tab.blocks.items() if not b.isHidden()] == [key]
@@ -56,3 +56,11 @@ def test_window_runs_the_bank_and_hands_its_shape_back(qapp, tmp_path, dialogs):
     end = json.loads((tmp_path / RESULTS / 'bank.json').read_text()); line = vc.section(case, 1.)[60:]
     assert np.allclose(np.interp(end['z'], line[:, 1], line[:, 0]), end['end'], atol=.12)
     assert window.tab_execution is not None; window.close()
+
+
+def test_fleet_lines_and_fit_button(qapp, tmp_path):
+    tab = BankTab(); tab.set_case_directory(str(tmp_path)); tab.source.setCurrentIndex(tab.source.findData('fleet')); tab.fleet.setPlainText('one, 2\ntwo')
+    tab.refresh(); assert not tab.run_button.isEnabled() and 'Fleet line' in tab.status.text()
+    tab.fleet.setPlainText('one, 2'); tab.refresh(); assert tab.run_button.isEnabled() and tab.settings()['water']['runs'] == [('one', 2.)]
+    calls = []; tab.command_requested.connect(lambda *a: calls.append(a)); tab.values['rate'].setValue(2.7); tab.fit_button.click()
+    assert calls[0][0][2:] == ['fit', CASE_FILE, RESULTS, '--rate', '2.7'] and calls[0][1] == 'bank_fit'

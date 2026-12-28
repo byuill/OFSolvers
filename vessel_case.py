@@ -191,7 +191,7 @@ class Case:
     settle: float = 0.               # longest run, s, 0 = two crossings by a long wave; stops sooner once the hull forces hold still
     attitudes: int = 5               # sinkage and trim corrections
     courant: float = 30.             # real-time stage; only stray air cells get near this, see step
-    step: float = 0.                 # largest time step, as cells travelled at vessel speed; 0 = .3, or .08 with a lock
+    step: float = 0.                 # largest time step, as cells travelled at vessel speed; 0 = .3, or .16 with a lock
     air_speed: float = 6.            # limit on spurious air jets, times the vessel speed
     processors: int = 2
     lock: object = None              # a Lock inside the domain
@@ -282,7 +282,7 @@ class Case:
 
     @property
     def time_step(self):
-        return (self.step or (.08 if self.lock else .3)) * self.cell / max(self.top_speed, .5)
+        return (self.step or (.16 if self.lock else .3)) * self.cell / max(self.top_speed, .5)
 
     @property
     def celerity(self):
@@ -789,7 +789,7 @@ wallDist { method meshWave; }'''),
     "alpha.water.*" {{ nAlphaCorr 2; nAlphaSubCycles 1; cAlpha 1; icAlpha 0; MULESCorr yes; nLimiterIter 10; alphaApplyPrevCorr yes;
         solver smoothSolver; smoother symGaussSeidel; tolerance 1e-8; relTol 0; minIter 1; }}
     "pcorr.*" {{ solver PCG; preconditioner DIC; tolerance 1e-5; relTol 0.01; }}
-    p_rgh {{ solver GAMG; smoother DIC; tolerance 1e-6; relTol 0.01; maxIter 60; }}
+    p_rgh {{ solver GAMG; smoother DIC; tolerance 1e-9; relTol 0.001; maxIter 60; }}
     p_rghFinal {{ $p_rgh; relTol 0.005; }}
     "cellDisplacement.*" {{ solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.01; }}
     "salt.*" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0; }}
