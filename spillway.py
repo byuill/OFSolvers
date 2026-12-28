@@ -162,13 +162,15 @@ def summary(folder):
 
 def draw(folder, figure, day=-1):
     from matplotlib.colors import TwoSlopeNorm
-    f = np.load(Path(folder) / 'fields.npz'); d = load(Path(folder) / 'results.json'); figure.clear(); km = 1000.
+    f = np.load(Path(folder) / 'fields.npz'); d = load(Path(folder) / 'results.json'); figure.clear(); km = 1000.; real = 'past_road' in d['summary']
     x, y, on = f['x'] / km, f['y'] / km, f['kind'] == r2.WATER; h, q, dz = f['h'][day], f['q'][day], f['dz'][day]; grid = figure.subplot_mosaic([['speed', 'bed'], ['time', 'sand']], height_ratios=[2.6, 1])
     speed = np.where(on & (h > .05), q / np.maximum(h, .05), np.nan); show = lambda ax, v, **k: ax.pcolormesh(x, y, np.where(on, v, np.nan).T, shading='nearest', rasterized=True, **k)
     for ax, v, title, unit, k in ((grid['speed'], speed, 'Speed of the water', 'm/s', dict(cmap='viridis', vmin=0, vmax=2.5)), (grid['bed'], dz, 'Change in the bed', 'm', dict(cmap='BrBG_r', norm=TwoSlopeNorm(0, -2, 2)))):
-        ax.set_facecolor('#e9e4da'); c = show(ax, v, **k); figure.colorbar(c, ax=ax, label=unit, shrink=.8); ax.set(title=title, xlabel='km along the river', aspect='equal', xlim=(-6, 10), ylim=(0, y[-1]))
+        ax.set_facecolor('#e9e4da'); c = show(ax, v, **k); figure.colorbar(c, ax=ax, label=unit, shrink=.8); ax.set(title=title, xlabel='km along the river', aspect='equal', xlim=(-6, 10), ylim=(-6.5, 9) if real else (0, y[-1]))
         ax.plot([0, d['summary']['face'] / km], [y[np.where(f['flood'].any(0))[0][0] - 1]] * 2, color='#c0392b', lw=1.5)
-    grid['speed'].set_ylabel('km from the far bank'); rows = d['days']; t = [r['day'] for r in rows]; now = t[day]
+        if real:
+            ax.plot(*np.array(load(Path(folder) / 'case.json')['checks']['highway']).T / km, color='#6b3fa0', lw=1.2, ls='--'); ax.annotate('US 61', (4.0, 2.0), color='#6b3fa0', fontsize=9)
+    grid['speed'].set_ylabel('km from the weir (red), toward the lake' if real else 'km from the far bank'); rows = d['days']; t = [r['day'] for r in rows]; now = t[day]
     ax = grid['time']; ax.plot(t, [r['over'] / 1000 for r in rows], color='#1f6fb2'); ax.set(title='Water over the weir', xlabel='Day of the opening', ylabel='thousand m³/s'); ax.axvline(now, color='#9aa5ab', lw=.8)
     ax = grid['sand']; ax.plot(t, [r['sand_over'] / 1e6 for r in rows], color='#d9691e'); ax.set(title='Sand carried into the floodway', xlabel='Day of the opening', ylabel='million m³'); ax.axvline(now, color='#9aa5ab', lw=.8)
     for ax in (grid['time'], grid['sand']):

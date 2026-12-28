@@ -41,3 +41,16 @@ def test_survey_replaces_the_ground_only_where_it_reaches(tmp_path):
     np.savetxt(tmp_path / 'bed.csv', [[1e6, 1e6, 0], [1e6 + 1, 1e6, 0], [1e6, 1e6 + 1, 0]], delimiter=',')
     with pytest.raises(ValueError, match='do not reach'):
         s.Spillway(c, 100., base=tmp_path)
+
+
+def test_real_ground_is_laid_out_and_follows_the_measured_flow(tmp_path):
+    case = CASE.with_name('opening-2011-surveyed.json'); m = s.Spillway(s.load(case), 150.); r = m.m
+    assert not (m.river & m.flood).any() and m.sea.any() and m.lake.any() and (r.kind == r2.INFLOW).any()
+    assert m.flood.sum() * 150 ** 2 / 4046.86 == pytest.approx(6700, rel=.08) and r.crest.max() == pytest.approx(17 * s.FT - .282) and m.full.sum() / s.FT == pytest.approx(7000)
+    assert r.z[m.flood].mean() < 2 and not r.endless[m.flood].any()
+    # water can only reach the floodway over the weir: shut and tight, it stays level with the lake
+    m.leakage = 0.; m.settle(0, 34000, 1.); assert r.over == 0 and np.abs(r.qx[m.flood]).max() < 1e-6
+    f = tmp_path / 'c.json'; f.write_text(json.dumps(dict(s.load(case), settle_hours=2))); got = s.run(f, tmp_path / 'out', 150., 96., days=9)
+    assert abs(got['budget_error']) < 1e-9 and got['peak_flow'] == pytest.approx(8600, rel=.12) and got['past_road'] <= got['sand_over']
+    from matplotlib.figure import Figure
+    s.draw(tmp_path / 'out', Figure(figsize=(8, 5)), 3)

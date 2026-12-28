@@ -28,7 +28,8 @@
   "manning": 0.03,
   "lake_level": 2.0,
   "evidence": "sizes and ground reported (USACE 2023); roughness fitted to the peak flow; sand roughness and lake level assumed; roads, borrow pits and drainage channels left out",
-  "sand_manning": 0.02
+  "sand_manning": 0.012,
+  "sand_evidence": "Drag felt by sand grains, about that of flat fine sand. Trees and uneven ground cause most of the 0.03. Adopted after a run with 0.02 carried 0.9 million m3 past US 61 against 0.11 measured"
  },
  "river": {
   "manning": 0.0225,
