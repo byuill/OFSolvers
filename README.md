@@ -19,7 +19,7 @@ generators. See the [riprap patch guide](docs/riprap-patch.md) and
 and shoaling, all set up in the desktop app. See the [vessel solver guide](docs/vessel-solver.md).
 
 **Experimental:** two-dimensional river flow and sand, with a first model of the
-[Bonnet Carré Spillway](docs/bonnet-carre.md).
+[Bonnet Carré Spillway](docs/bonnet-carre.md), with a [3D close-up of the bank and weir](docs/bonnet-carre-3d.md).
 
 **Experimental:** bank stability and toe erosion through time, in the manner of BSTEM, driven by the
 flow models' water levels. See the [bank stability guide](docs/bank-stability.md).

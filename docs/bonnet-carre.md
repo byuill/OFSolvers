@@ -5,6 +5,8 @@ Status, 28 December 2026. **Experimental.** There are two cases:
 - **`opening-2011-surveyed.json`**: real ground, real river bed and measured 2011 flows. Use this one.
 - `opening-2011.json`: the first version, with a straight, simplified river and an even floodway. Kept for comparison.
 
+For the bank and weir in three dimensions, see [the 3D model](bonnet-carre-3d.md).
+
 The water is well matched. The model brings in about half the sand that was measured, so do not use it for dredging volumes, local depths, scour or operating decisions.
 
 ```bash
@@ -46,12 +48,7 @@ floodway roughness to move sand. Most of that roughness is trees and uneven grou
 **The spillway makes the river drop its sand.** With the spillway kept shut (`--closed`), the river bed below it loses 4.7 million t in the model. With it open it gains 4.8 to 7.8. The river at the structure also stands about 2.4 ft higher on 27 May when shut.
 
 **Still wrong: too little sand comes in.** Even with fully mixed water the model brings in 45% of the measured sand. The water over the weir would have to carry a bit more than twice the river's average sand. The upstream bend was the
-main suspect. Adding its drift of sand toward the spillway bank raised the intake only from 2.0 to 2.2 million m³. What is left:
-
-- Sand stirred up from the bank in front of the weir. The model treats that ground as firm. It would take about 3 m off all of it to supply the difference, so it cannot be the whole answer.
-- Strong upward swirls at the bank edge, which need a 3D model.
-- A river sand load that was higher near the bed than assumed.
-- Mud counted in the measured volume.
+main suspect. Adding its drift of sand toward the spillway bank raised the intake only from 2.0 to 2.2 million m³. The [3D model](bonnet-carre-3d.md) looks into what is left.
 
 **Grid.** Cells of 100 m gave 2.55 million m³ in, 1.6 settled and +3.3 million t in the river, with the first sand setting (75 m: 2.20, 1.4 and +4.8). So sand entry is good to about 15%, and the river deposit is less certain.
 
