@@ -105,7 +105,8 @@ static int lists(void) {
 static long caught;
 static inline int back(int i, double x0) {
     double x = f[X][i], y = f[Y][i], z = f[Z][i], eps = .15 * S.dp; int hit = 0;
-    for (int g = 0; g < NG; g++) if ((x0 - gx[g]) * (x - gx[g]) <= 0 && (kind[g] ? z > S.floor + gateo[g] * (S.top - S.floor) : y > gateo[g] * S.chalf)) { x = gx[g] + (x0 > gx[g] ? eps : -eps); f[U][i] = 0; hit = 1; }
+    for (int g = 0; g < NG; g++) { if (fabs(x - gx[g]) > S.dp || !(kind[g] ? z > S.floor + gateo[g] * (S.top - S.floor) : y > gateo[g] * S.chalf)) continue; double side = x0 > gx[g] ? 1 : -1, d = side * (x - gx[g]);
+        if (d <= 0) { x = gx[g] + side * eps; f[U][i] = 0; hit = 1; } else if (d < .4 * S.dp) { x += side * .02 * S.dp; if (side * f[U][i] < 0) f[U][i] = 0; } }          /* a leaf sliding past eases grains out of its way instead of kicking them */
     if (y > S.half) { y = S.half - eps; f[V][i] = fmin(f[V][i], 0); hit = 1; }
     if (fabs(x) < S.xl && y > S.chalf) { hit = 1; if (y - S.chalf < S.xl - fabs(x)) { y = S.chalf - eps; f[V][i] = fmin(f[V][i], 0); } else { x = (x > 0 ? 1 : -1) * (S.xl + eps); f[U][i] = 0; } }
     if (x < S.xa + wallpos[0]) { x = S.xa + wallpos[0] + eps; f[U][i] = wallv[0]; hit = 1; } if (x > S.xb + wallpos[1]) { x = S.xb + wallpos[1] - eps; f[U][i] = wallv[1]; hit = 1; }
