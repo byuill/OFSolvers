@@ -54,7 +54,7 @@ def program():
     """Compile the solver once for this machine and source."""
     tag = hashlib.sha1(SOURCE.read_bytes() + os.uname().nodename.encode()).hexdigest()[:12]; exe = Path(tempfile.gettempdir()) / f'lockSph-{os.getuid()}-{tag}'
     if not exe.exists():
-        part = exe.with_suffix(f'.{os.getpid()}'); subprocess.run([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-mprefer-vector-width=256', '-ffast-math', '-mrecip', '-fopenmp', '-o', str(part), str(SOURCE), '-lm'], check=True); part.replace(exe)
+        part = exe.with_suffix(f'.{os.getpid()}'); subprocess.run([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-ffast-math', '-mrecip', '-fopenmp', '-o', str(part), str(SOURCE), '-lm'], check=True); part.replace(exe)
     return exe
 
 
@@ -92,8 +92,8 @@ def timetable(case):
 
 
 def settings(case, g, end=None, frame=1.):
-    k, s, t = case['lock'], case['sediment'], timetable(case); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p); drop = max(k['levels']) - min(k['levels']); fast = max((2 * 9.81 * max(drop, .1)) ** .5, 2.); thick = max(1., 4 * g.dx); thick = 2 * np.ceil(thick / 2 / g.dx - 1e-6) * g.dx
-    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=max(30., 10 * fast), cfl=.6, end=end or t['end'], frame=frame, thick=thick, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
+    k, s, t = case['lock'], case['sediment'], timetable(case); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p); drop = max(k['levels']) - min(k['levels']); fast = max((2 * 9.81 * max(drop, .1)) ** .5, 2.);
+    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=max(30., 10 * fast), cfl=.6, end=end or t['end'], frame=frame, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
                 level=' '.join(map(str, k['levels'])), conc=f"{s['mud'][0]} {s['sand'][0]} {s['mud'][0]} {s['sand'][0]} {s['mud'][1]} {s['sand'][1]}", ws=f"{s['mud_settling']} {settling_of(s['sand_size'])}", gate0=f"{-k['length'] / 2} {KINDS[case['gate']]}", gate1=f"{k['length'] / 2} {KINDS[case['gate']]}", opening0=flat(t['astern']), opening1=flat(t['ahead']), hold=flat(t['hold']) if case['cycle']['wait'] else '')
     return ''.join(f'{a} {b}\n' for a, b in rows.items())
 

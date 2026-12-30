@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <omp.h>
+#ifdef __AVX__
+#include <immintrin.h>
+#endif
 #define G 9.81f
 #define RHO 1000.f
 #define KAPPA 0.41f
@@ -17,7 +20,7 @@
 #define MAXT 64
 typedef float R;
 
-static struct { double dp, xa, xb, half, chalf, xl, floor, top, c0, alpha, cs, delta, cfl, end, frame, log, ks, thick, level[3], conc[3][2],
+static struct { double dp, xa, xb, half, chalf, xl, floor, top, c0, alpha, cs, delta, cfl, end, frame, log, ks, level[3], conc[3][2],
     ws[2], d50, tau_dep, tau_fresh, tau_native, m_fresh, m_native, dens_mud, dens_sand, slab, ramp; int threads; } S;
 static int kind[NG], nop[NG], nhold; static double op[NG][MAXT][2], hold[MAXT][2], gx[NG];
 
@@ -29,10 +32,13 @@ static double table(double (*a)[2], int n, double t) { if (n < 1) return 0; if (
 /* ---- particles ---- */
 #define FIELDS 13
 enum { X, Y, Z, U, V, W, D, P, M, VOL, NUT, MUD, SAND };
-static int n, cap; static R *f[FIELDS], *g_[FIELDS], *room, *mu, *cm, *csa, *ax, *ay, *az, *dd, *s2, *q1, *q2; static int *cell;
+static int n, cap; static R *f[FIELDS], *g_[FIELDS], *room, *mu, *cm, *csa, *ax, *ay, *az, *dd, *full, *s2, *q1, *q2; static int *cell;
 static int nb; static R *b[8], *bs[8]; enum { BX, BY, BZ, BU, BV, BW, BVOL, BK };            /* walls: position, speed, volume, on or off */
 static int nbx; static R *home[3]; static signed char *part;                                 /* part: 0 wall, 1 floor, 2.. gate, 10 11 pistons */
-static R h, cs2, lo[3]; static int nc[3]; static int *start, *bstart; static double csize;
+static R h, cs2, lo[3]; static int nc[3]; static int *start, *bstart; static double cs[3], skin;                                                                 /* cells: short along x, half a reach across */
+#define MAXN 232
+#define RUNS 25
+static int *nf, *nw, (*lf)[2 * RUNS], (*lw)[2 * RUNS], *slot, *pick, picks;                 /* runs of neighbours in sorted order (first, count) for water and walls; grains by a gate have a hand-picked list */
 /* ---- bed map ---- */
 static int bx, by; static double *zb, *zb0, (*fresh)[2], (*native)[2], *tau, *ub, *vb, *cnt, (*cb)[2]; static char *wetbed; static double shear0; static int *bcell;
 
@@ -42,7 +48,7 @@ static int inside(double x, double y) { return y > 0 && y < (fabs(x) < S.xl ? S.
 static void bin(int count, R **a, int nf, R **o, int *st) {
     int N = nc[0] * nc[1] * nc[2]; memset(st, 0, (N + 2) * sizeof(int));
     #pragma omp parallel for
-    for (int i = 0; i < count; i++) { int c[3]; for (int k = 0; k < 3; k++) { c[k] = (int)((a[k][i] - lo[k]) / csize); c[k] = c[k] < 1 ? 1 : c[k] > nc[k] - 2 ? nc[k] - 2 : c[k]; } cell[i] = (c[1] * nc[2] + c[2]) * nc[0] + c[0]; }
+    for (int i = 0; i < count; i++) { int c[3]; for (int k = 0; k < 3; k++) { c[k] = (int)((a[k][i] - lo[k]) / cs[k]); c[k] = c[k] < 0 ? 0 : c[k] >= nc[k] ? nc[k] - 1 : c[k]; } cell[i] = (c[1] * nc[2] + c[2]) * nc[0] + c[0]; }
     for (int i = 0; i < count; i++) st[cell[i] + 2]++;
     for (int c = 0; c < N; c++) st[c + 2] += st[c + 1];
     static int *to; static int toc; if (toc < count) { to = realloc(to, count * sizeof(int)); toc = count; }
@@ -51,34 +57,55 @@ static void bin(int count, R **a, int nf, R **o, int *st) {
     for (int k = 0; k < nf; k++) for (int i = 0; i < count; i++) o[k][to[i]] = a[k][i];
 }
 
-static double wallpos[2], wallv[2], gatev[NG], gateo[NG];
-/* Put the moving walls where the timetable has them, the floor on the bed, and sort them. */
+static double wallpos[2], wallv[2], gateo[NG];
+/* Put the floor on the bed and the end walls where they have got to, and sort them. */
 static void walls(void) {
     double r = S.dp;
     #pragma omp parallel for
-    for (int i = 0; i < nbx; i++) {
-        double x = home[0][i], y = home[1][i], z = home[2][i], u = 0, v = 0, w = 0; int p = part[i];
-        if (p == 1) { z += zb[bedat(x, y)]; }
-        else if (p >= 10) { x += wallpos[p - 10]; u = wallv[p - 10]; }
-        else if (p >= 2) { int g = p - 2; double o = gateo[g];
-            if (kind[g] == 0) { y += o * S.chalf; v = gatev[g] * S.chalf; }
-            else { double rise = S.top - S.floor; z += o * rise; w = gatev[g] * rise; }
-        }
-        bs[BX][i] = x; bs[BY][i] = y; bs[BZ][i] = z; bs[BU][i] = u; bs[BV][i] = v; bs[BW][i] = w; bs[BVOL][i] = r * r * r; bs[BK][i] = p;
-    }
+    for (int i = 0; i < nbx; i++) { double x = home[0][i], y = home[1][i], z = home[2][i], u = 0; int p = part[i];
+        if (p == 1) z += zb[bedat(x, y)]; else if (p >= 10) { x += wallpos[p - 10]; u = wallv[p - 10]; }
+        bs[BX][i] = x; bs[BY][i] = y; bs[BZ][i] = z; bs[BU][i] = u; bs[BV][i] = bs[BW][i] = 0; bs[BVOL][i] = r * r * r; bs[BK][i] = p; }
     bin(nbx, bs, 8, b, bstart); nb = nbx;
+}
+static void push_ends(double dt) { 
+    #pragma omp parallel for
+    for (int i = 0; i < nb; i++) if (b[BK][i] > 9.5f) { int e = b[BK][i] > 10.5f; b[BX][i] += wallv[e] * dt; b[BU][i] = wallv[e]; } }
+
+/* Gates are sheets with no thickness. A line between two points is blocked if it goes through the leaf. */
+static inline int blocked(int g, R x0, R y0, R z0, R x1, R y1, R z1) { double t = (gx[g] - x0) / (x1 - x0); return kind[g] == 0 ? y0 + t * (y1 - y0) > gateo[g] * S.chalf : z0 + t * (z1 - z0) > S.floor + gateo[g] * (S.top - S.floor); }
+
+/* Find the runs of water and wall grains near one place: fluid order is by row (y, z), then along x. */
+static inline int runs(const int *st, R x, R y, R z, R rl, int *o) {
+    int m = 0, iy = (int)((y - lo[1]) / cs[1]), iz = (int)((z - lo[2]) / cs[2]); iy = iy < 0 ? 0 : iy >= nc[1] ? nc[1] - 1 : iy; iz = iz < 0 ? 0 : iz >= nc[2] ? nc[2] - 1 : iz;
+    for (int a = iy > 1 ? iy - 2 : 0; a <= iy + 2 && a < nc[1]; a++) { double dy = a == iy ? 0 : a < iy ? y - (lo[1] + (a + 1) * cs[1]) : lo[1] + a * cs[1] - y; if (a == 0 || a == nc[1] - 1) dy = 0;
+        for (int c = iz > 1 ? iz - 2 : 0; c <= iz + 2 && c < nc[2]; c++) { double dz = c == iz ? 0 : c < iz ? z - (lo[2] + (c + 1) * cs[2]) : lo[2] + c * cs[2] - z; if (c == 0 || c == nc[2] - 1) dz = 0; double left = rl * rl - dy * dy - dz * dz; if (left <= 0) continue;
+            double w = sqrt(left); int i0 = (int)((x - w - lo[0]) / cs[0]), i1 = (int)((x + w - lo[0]) / cs[0]), row = (a * nc[2] + c) * nc[0]; i0 = i0 < 0 ? 0 : i0 >= nc[0] ? nc[0] - 1 : i0; i1 = i1 < 0 ? 0 : i1 >= nc[0] ? nc[0] - 1 : i1; int s0 = st[row + i0], e = st[row + i1 + 1]; if (e > s0) { o[2 * m] = s0; o[2 * m + 1] = e - s0; m++; } } }
+    return m;
+}
+static inline int other(int a, int b2) { return (int)((f[Y][a] - lo[1]) / cs[1]) != (int)((f[Y][b2] - lo[1]) / cs[1]) || (int)((f[Z][a] - lo[2]) / cs[2]) != (int)((f[Z][b2] - lo[2]) / cs[2]); }     /* in different rows */
+/* Water behind a leaf is not felt; the leaf's own grains stand in for it there. */
+static int lists(void) {
+    const R rl = 2 * h + skin; int over = 0; picks = 0;
+    #pragma omp parallel for schedule(dynamic, 512) reduction(+:over)
+    for (int i = 0; i < n; i++) { const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i]; nf[i] = runs(start, xi, yi, zi, rl, lf[i]); nw[i] = runs(bstart, xi, yi, zi, rl, lw[i]); slot[i] = -1; const R by_gate = rl + 3 * S.dp; int g = fabsf(xi - (R)gx[0]) < by_gate ? 0 : fabsf(xi - (R)gx[1]) < by_gate ? 1 : -1, spill = 0;
+        /* a short row can end beside the start of the next: then the spare places would hold near grains */
+        for (int q = 0; q < nf[i]; q++) for (int k = lf[i][2 * q] + lf[i][2 * q + 1], e = lf[i][2 * q] + (lf[i][2 * q + 1] + 7) / 8 * 8; k < e; k++) spill |= fabsf(f[X][k] - xi) < rl && fabsf(f[Y][k] - yi) < rl && fabsf(f[Z][k] - zi) < rl && k < n && other(k, lf[i][2 * q]);
+        if (g < 0 && !spill) continue;
+        int me; 
+        #pragma omp atomic capture
+        me = picks++;
+        if (me >= cap) { over++; continue; } slot[i] = me; int *A = pick + (size_t)me * 2 * MAXN, *B = A + MAXN, a = 1, d = 1; R side = g < 0 ? 0 : xi - (R)gx[g];
+        for (int q = 0; q < nf[i]; q++) for (int j = lf[i][2 * q], e = j + lf[i][2 * q + 1]; j < e; j++) { R rx = xi - f[X][j], ry = yi - f[Y][j], rz = zi - f[Z][j]; if (rx*rx + ry*ry + rz*rz > rl * rl || (g >= 0 && side * (f[X][j] - (R)gx[g]) < 0 && blocked(g, xi, yi, zi, f[X][j], f[Y][j], f[Z][j]))) continue; if (a < MAXN - 9) A[a++] = j; else over++; }
+        for (int q = 0; q < nw[i]; q++) for (int j = lw[i][2 * q], e = j + lw[i][2 * q + 1]; j < e; j++) { R rx = xi - b[BX][j], ry = yi - b[BY][j], rz = zi - b[BZ][j]; if (rx*rx + ry*ry + rz*rz > rl * rl || (b[BK][j] > 1.5f && b[BK][j] < 9.5f && !(g >= 0 && side * (b[BX][j] - (R)gx[g]) < 0 && blocked(g, xi, yi, zi, b[BX][j], b[BY][j], b[BZ][j])))) continue; if (d < MAXN - 9) B[d++] = j; else over++; }
+        A[0] = a - 1; B[0] = d - 1; }
+    return over;
 }
 
 /* A grain that slips into solid ground is put back at the nearest face, moving with that face. Counts how often. */
-static long caught; static double xh;
-static inline int back(int i) {
+static long caught;
+static inline int back(int i, double x0) {
     double x = f[X][i], y = f[Y][i], z = f[Z][i], eps = .15 * S.dp; int hit = 0;
-    for (int g = 0; g < NG; g++) { double a = fabs(x - gx[g]), in = xh - a; if (in <= 0 || y > S.chalf) continue; double o = gateo[g], edge = 0, ve = 0, gap; int up = 0;
-        if (kind[g] == 0) { edge = o * S.chalf; ve = gatev[g] * S.chalf; gap = y - edge; }
-        else { edge = S.floor + o * (S.top - S.floor); ve = gatev[g] * (S.top - S.floor); gap = z - edge; up = 1; }
-        if (gap <= 0) continue; hit = 1;
-        if (gap < in) { if (up) { z = edge - eps; if (f[W][i] > ve) f[W][i] = ve; } else { y = edge - eps; if (f[V][i] > ve) f[V][i] = ve; } }
-        else { x = gx[g] + (x > gx[g] ? 1 : -1) * (xh + eps); f[U][i] = 0; } }
+    for (int g = 0; g < NG; g++) if ((x0 - gx[g]) * (x - gx[g]) <= 0 && (kind[g] ? z > S.floor + gateo[g] * (S.top - S.floor) : y > gateo[g] * S.chalf)) { x = gx[g] + (x0 > gx[g] ? eps : -eps); f[U][i] = 0; hit = 1; }
     if (y > S.half) { y = S.half - eps; f[V][i] = fmin(f[V][i], 0); hit = 1; }
     if (fabs(x) < S.xl && y > S.chalf) { hit = 1; if (y - S.chalf < S.xl - fabs(x)) { y = S.chalf - eps; f[V][i] = fmin(f[V][i], 0); } else { x = (x > 0 ? 1 : -1) * (S.xl + eps); f[U][i] = 0; } }
     if (x < S.xa + wallpos[0]) { x = S.xa + wallpos[0] + eps; f[U][i] = wallv[0]; hit = 1; } if (x > S.xb + wallpos[1]) { x = S.xb + wallpos[1] - eps; f[U][i] = wallv[1]; hit = 1; }
@@ -86,46 +113,57 @@ static inline int back(int i) {
     f[X][i] = x; f[Y][i] = y; f[Z][i] = z; return hit;
 }
 
-#define NEAR(K) const R rx = xi - x_[j], ry = yi - y_[j], rz = zi - z_[j], r2 = rx*rx + ry*ry + rz*rz, q = sqrtf(r2) * hinv, t = 1.f - .5f * q, F = r2 < rc2 ? K * t * t * t : 0.f
-#define ROWS for (int cy = -1; cy <= 1; cy++) for (int cz = -1; cz <= 1; cz++)
+/* Runs are read eight grains at a time. Spare places at the end of a run hold grains too far off to count, so they add nothing. */
+typedef R V8 __attribute__((vector_size(32)));
+typedef int I8 __attribute__((vector_size(32)));
+typedef R U8 __attribute__((vector_size(32), aligned(4), may_alias));
+#define AT8(p) (*(const U8 *)(p))
+#define PICK(m, a, b) ((V8)(((I8)(m) & (I8)(a)) | (~(I8)(m) & (I8)(b))))
+static inline V8 root(V8 a) {
+#ifdef __AVX__
+    return (V8)_mm256_sqrt_ps((__m256)a);
+#else
+    for (int k = 0; k < 8; k++) a[k] = sqrtf(a[k]);
+    return a;
+#endif
+}
+static inline R total(V8 a) { return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7])); }
+typedef R Buf[15][MAXN];
+static inline void fetch(const R *from, const int *A, R *to, R spare) { int m = A[0]; for (int k = 0; k < m; k++) to[k] = from[A[k + 1]]; for (int k = m; k < m + 8; k++) to[k] = spare; }
+#define NEAR(p) const V8 rx = xi - AT8(p[0] + j), ry = yi - AT8(p[1] + j), rz = zi - AT8(p[2] + j), r2 = rx*rx + ry*ry + rz*rz; const I8 in = r2 < rc2; const V8 t = 1.f - (.5f * hinv) * root(r2), t3 = (V8)((I8)(t * t * t) & in), F = kf * t3
+#define EACH(N, L) for (int m = 0; m < N; m++) for (int j = (L)[2 * m], v = ((L)[2 * m + 1] + 7) / 8; v > 0; v--, j += 8)
 
 static void forces(void) {
-    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, rg = RHO * G;
-    #pragma omp parallel for collapse(2) schedule(dynamic, 1)
-    for (int jy = 1; jy < nc[1] - 1; jy++) for (int jz = 1; jz < nc[2] - 1; jz++) for (int jx = 1; jx < nc[0] - 1; jx++) {
-        int c = (jy * nc[2] + jz) * nc[0] + jx; if (start[c] == start[c + 1]) continue;
-        for (int i = start[c]; i < start[c + 1]; i++) {
-            const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], pi = f[P][i], mi = mu[i], ri = 1.f / f[D][i]; R fx = 0, fy = 0, fz = 0, ss = 0;
-            ROWS { int k = c + (cy * nc[2] + cz) * nc[0]; int a = start[k - 1], e = start[k + 2];
-                const R *restrict x_ = f[X], *restrict y_ = f[Y], *restrict z_ = f[Z], *restrict u_ = f[U], *restrict v_ = f[V], *restrict w_ = f[W], *restrict p_ = f[P], *restrict o_ = room, *restrict n_ = mu;
-                #pragma omp simd reduction(+:fx,fy,fz,ss)
-                for (int j = a; j < e; j++) { NEAR(kf); const R du = ui - u_[j], dv = vi - v_[j], dw = wi - w_[j], vf = o_[j] * F, pr = -vf * (pi + p_[j]), k2 = vf * r2 / (r2 + eta), vs = (mi + n_[j]) * k2;
-                    fx += pr * rx + vs * du; fy += pr * ry + vs * dv; fz += pr * rz + vs * dw; ss -= k2 * (du*du + dv*dv + dw*dw); }
-                a = bstart[k - 1]; e = bstart[k + 2]; if (a < e) { const R *restrict x_ = b[BX], *restrict y_ = b[BY], *restrict z_ = b[BZ], *restrict o_ = b[BVOL];
-                #pragma omp simd reduction(+:fx,fy,fz)
-                for (int j = a; j < e; j++) { NEAR(kf); R pw = pi + rg * rz; pw = pw > 0 ? pw : 0; const R pr = -o_[j] * (pi + pw) * F; fx += pr * rx; fy += pr * ry; fz += pr * rz; } } }
-            ax[i] = fx * ri; ay[i] = fy * ri; az[i] = fz * ri - G; s2[i] = ss > 0 ? ss : 0;
-        } }
+    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, rg = RHO * G, wv = S.dp * S.dp * S.dp;
+    #pragma omp parallel
+    { static _Thread_local Buf bf;
+    #pragma omp for schedule(dynamic, 256)
+    for (int i = 0; i < n; i++) {
+        const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], pi = f[P][i], mi = mu[i], ri = 1.f / f[D][i]; V8 fx = {0}, fy = {0}, fz = {0}, ss = {0}; int one[2] = {0, 0}, two[2] = {0, 0}, na = nf[i], nz = nw[i]; const int *A = lf[i], *B = lw[i];
+        const R *w[9] = { f[X], f[Y], f[Z], f[U], f[V], f[W], f[P], room, mu }, *g[3] = { b[BX], b[BY], b[BZ] };
+        if (slot[i] >= 0) { const int *K = pick + (size_t)slot[i] * 2 * MAXN; for (int k = 0; k < 9; k++) { fetch(w[k], K, bf[k], k ? 0 : 1e6f); w[k] = bf[k]; } for (int k = 0; k < 3; k++) { fetch(g[k], K + MAXN, bf[11 + k], k ? 0 : 1e6f); g[k] = bf[11 + k]; } one[1] = K[0]; two[1] = K[MAXN]; A = one; B = two; na = nz = 1; }
+        EACH(na, A) { NEAR(w); const V8 du = ui - AT8(w[3] + j), dv = vi - AT8(w[4] + j), dw = wi - AT8(w[5] + j), vf = AT8(w[7] + j) * F, pr = -vf * (pi + AT8(w[6] + j)), k2 = vf * r2 / (r2 + eta), vs = (mi + AT8(w[8] + j)) * k2;
+            fx += pr * rx + vs * du; fy += pr * ry + vs * dv; fz += pr * rz + vs * dw; ss -= k2 * (du*du + dv*dv + dw*dw); }
+        EACH(nz, B) { NEAR(g); const V8 up = pi + rg * rz, pw = (V8)((I8)up & (up > 0)), pr = -wv * (pi + pw) * F; fx += pr * rx; fy += pr * ry; fz += pr * rz; }
+        ax[i] = total(fx) * ri; ay[i] = total(fy) * ri; az[i] = total(fz) * ri - G; s2[i] = fmaxf(total(ss), 0);
+    } }
 }
 
 static void density(double dt) {
-    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, dc = 2 * S.delta * h * S.c0, hy = RHO * G / cs2, w1 = S.ws[0], w2 = S.ws[1];
-    #pragma omp parallel for collapse(2) schedule(dynamic, 1)
-    for (int jy = 1; jy < nc[1] - 1; jy++) for (int jz = 1; jz < nc[2] - 1; jz++) for (int jx = 1; jx < nc[0] - 1; jx++) {
-        int c = (jy * nc[2] + jz) * nc[0] + jx; if (start[c] == start[c + 1]) continue;
-        for (int i = start[c]; i < start[c + 1]; i++) {
-            const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], di = f[D][i], c1 = cm[i], c2 = csa[i], ki = mu[i]; R r = 0, dif = 0, e1 = 0, e2 = 0;
-            ROWS { int k = c + (cy * nc[2] + cz) * nc[0]; int a = start[k - 1], e = start[k + 2];
-                const R *restrict x_ = f[X], *restrict y_ = f[Y], *restrict z_ = f[Z], *restrict u_ = f[U], *restrict v_ = f[V], *restrict w_ = f[W], *restrict d_ = f[D], *restrict o_ = room, *restrict n_ = mu, *restrict a_ = cm, *restrict b_ = csa;
-                #pragma omp simd reduction(+:r,dif,e1,e2)
-                for (int j = a; j < e; j++) { NEAR(kf); const R vf = o_[j] * F; r += vf * ((ui - u_[j]) * rx + (vi - v_[j]) * ry + (wi - w_[j]) * rz); dif -= vf * ((d_[j] - di) - hy * rz);
-                    const R d1 = a_[j], d2 = b_[j], kd = vf * (ki + n_[j]) * r2 / (r2 + eta), fall = 2 * vf * rz;                          /* fall < 0 for a higher particle i */
-                    e1 += kd * (c1 - d1) + fall * w1 * (rz > 0 ? c1 : d1); e2 += kd * (c2 - d2) + fall * w2 * (rz > 0 ? c2 : d2); }
-                a = bstart[k - 1]; e = bstart[k + 2]; if (a < e) { const R *restrict x_ = b[BX], *restrict y_ = b[BY], *restrict z_ = b[BZ], *restrict u_ = b[BU], *restrict v_ = b[BV], *restrict w_ = b[BW], *restrict o_ = b[BVOL];
-                #pragma omp simd reduction(+:r)
-                for (int j = a; j < e; j++) { NEAR(kf); r += o_[j] * F * ((ui - u_[j]) * rx + (vi - v_[j]) * ry + (wi - w_[j]) * rz); } } }
-            dd[i] = di * r + dc * dif; q1[i] = e1; q2[i] = e2;
-        } }
+    const R hinv = 1.f / h, rc2 = 4 * h * h, w0 = 21.f / (16.f * M_PI * h*h*h), kf = -5.f * w0 / (h * h), eta = .01f * h * h, dc = 2 * S.delta * h * S.c0, hy = RHO * G / cs2, w1 = S.ws[0], w2 = S.ws[1], wv = S.dp * S.dp * S.dp;
+    #pragma omp parallel
+    { static _Thread_local Buf bf;
+    #pragma omp for schedule(dynamic, 256)
+    for (int i = 0; i < n; i++) {
+        const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], di = f[D][i], c1 = cm[i], c2 = csa[i], ki = mu[i]; V8 r = {0}, dif = {0}, e1 = {0}, e2 = {0}, sum = {0}, side = {0}; const V8 C1 = c1 + (V8){0}, C2 = c2 + (V8){0}; int one[2] = {0, 0}, two[2] = {0, 0}, na = nf[i], nz = nw[i]; const int *A = lf[i], *B = lw[i];
+        const R *w[11] = { f[X], f[Y], f[Z], f[U], f[V], f[W], f[D], room, mu, cm, csa }, *g[4] = { b[BX], b[BY], b[BZ], b[BU] };
+        if (slot[i] >= 0) { const int *K = pick + (size_t)slot[i] * 2 * MAXN; for (int k = 0; k < 11; k++) { fetch(w[k], K, bf[k], k ? 0 : 1e6f); w[k] = bf[k]; } for (int k = 0; k < 4; k++) { fetch(g[k], K + MAXN, bf[11 + k], k ? 0 : 1e6f); g[k] = bf[11 + k]; } one[1] = K[0]; two[1] = K[MAXN]; A = one; B = two; na = nz = 1; }
+        EACH(na, A) { NEAR(w); const V8 vol = AT8(w[7] + j), dj = AT8(w[6] + j), vf = vol * F; sum += vol * dj * t3 * t * (5.f - 4.f * t); r += vf * ((ui - AT8(w[3] + j)) * rx + (vi - AT8(w[4] + j)) * ry + (wi - AT8(w[5] + j)) * rz); dif -= vf * ((dj - di) - hy * rz);
+            const V8 d1 = AT8(w[9] + j), d2 = AT8(w[10] + j), kd = vf * (ki + AT8(w[8] + j)) * r2 / (r2 + eta), fall = 2.f * vf * rz; const I8 above = rz > 0;                          /* fall < 0 for a higher grain i; 2q + 1 = 5 - 4t */
+            e1 += kd * (c1 - d1) + fall * w1 * PICK(above, C1, d1); e2 += kd * (c2 - d2) + fall * w2 * PICK(above, C2, d2); }
+        EACH(nz, B) { NEAR(g); side += t3 * t * (5.f - 4.f * t); r += F * ((ui - AT8(g[3] + j)) * rx + vi * ry + wi * rz); }
+        dd[i] = di * total(r) + dc * total(dif); full[i] = (total(sum) + total(side) * wv * di) * w0; q1[i] = total(e1); q2[i] = total(e2);
+    } }
 }
 
 /* ---- bed: shear, erosion, settling, bed load ---- */
@@ -135,11 +173,13 @@ static void bedstep(double dt, double t) {
     memset(cnt, 0, N * sizeof(double)); memset(cb, 0, 2 * N * sizeof(double)); static double *su, *sv, *sz; if (!su) { su = malloc(N * 8); sv = malloc(N * 8); sz = malloc(N * 8); } memset(su, 0, N * 8); memset(sv, 0, N * 8); memset(sz, 0, N * 8);
     #pragma omp parallel for
     for (int i = 0; i < n; i++) { int c = bedat(f[X][i], f[Y][i]); bcell[i] = f[Z][i] - zb[c] < near ? c : -1; }
-    for (int i = 0; i < n; i++) { int c = bcell[i]; if (c < 0) continue; double v = f[VOL][i]; cnt[c] += v; su[c] += v * f[U][i]; sv[c] += v * f[V][i]; sz[c] += v * fmax(f[Z][i] - zb[c], .2 * S.dp); cb[c][0] += f[MUD][i]; cb[c][1] += f[SAND][i]; }
+    for (int i = 0; i < n; i++) { int c = bcell[i]; if (c < 0) continue; double v = f[VOL][i]; cnt[c] += v; cb[c][0] += f[MUD][i]; cb[c][1] += f[SAND][i]; }
+    static double *sn; if (!sn) sn = malloc(N * 8); memset(sn, 0, N * 8); double at = fmax(.5, .75 * S.dp), wide = fmax(.6 * S.dp, .15);                /* read the speed at one height, so that shear does not hang on the size of the grains */
+    for (int i = 0; i < n; i++) { int c = bedat(f[X][i], f[Y][i]); double hg = f[Z][i] - zb[c]; if (fabs(hg - at) > wide) continue; double v = f[VOL][i]; sn[c] += v; su[c] += v * f[U][i]; sv[c] += v * f[V][i]; sz[c] += v * hg; }
     static double (*gain)[2]; if (!gain) gain = malloc(N * 16); double er[2] = {0, 0}, se[2] = {0, 0}, A = S.dp * S.dp;
     #pragma omp parallel for reduction(+:er[:2], se[:2])
     for (int c = 0; c < N; c++) { gain[c][0] = gain[c][1] = 1e30; tau[c] = 0; if (!wetbed[c] || cnt[c] <= 0) { continue; }
-        double u = su[c] / cnt[c], v = sv[c] / cnt[c]; ub[c] += w * (u - ub[c]); vb[c] += w * (v - vb[c]); double hgt = sz[c] / cnt[c], sp = hypot(ub[c], vb[c]), us = KAPPA * sp / log(fmax(hgt / z0, 3)); tau[c] = RHO * us * us; if (t < S.ramp) { gain[c][0] = cb[c][0]; gain[c][1] = cb[c][1]; continue; }
+        double hgt = at; if (sn[c] > 0) { ub[c] += w * (su[c] / sn[c] - ub[c]); vb[c] += w * (sv[c] / sn[c] - vb[c]); hgt = sz[c] / sn[c]; } double sp = hypot(ub[c], vb[c]), us = KAPPA * sp / log(fmax(hgt / z0, 3)); tau[c] = RHO * us * us; if (t < S.ramp) { gain[c][0] = cb[c][0]; gain[c][1] = cb[c][1]; continue; }
         double T = tau[c] / crit - 1, up[2] = {0, 0}, fall[2]; if (T > 0) up[1] = .00033 * 2650 * sqrt(dg) * pow(star, .3) * pow(T, 1.5) * dt;                  /* van Rijn 1984 */
         double dug = 0, left = dt; int bound = native[c][0] > .1 * (native[c][0] + native[c][1]);      /* firm mud holds its sand: it comes out only as the mud does */
         if (tau[c] > S.tau_fresh && fresh[c][0] > 0) { double rate = S.m_fresh * (tau[c] / S.tau_fresh - 1), m = fmin(rate * dt, fresh[c][0]); up[0] = m; left = dt - m / rate; }
@@ -202,18 +242,18 @@ static void save(FILE *o, double t) {                                          /
 int main(int argc, char **argv) {
     if (argc < 4) return 2; FILE *in = fopen(argv[1], "r"); if (!in) return 2; static char text[65536]; text[0] = '\n'; size_t got = fread(text + 1, 1, sizeof text - 2, in); text[got + 1] = 0; fclose(in);
     #define GET(k, d) S.k = num(text, #k, d)
-    GET(dp, .25); GET(xa, -50); GET(xb, 50); GET(half, 10); GET(chalf, 5); GET(xl, 21); GET(floor, -4); GET(top, 1.5); GET(c0, 40); GET(alpha, .01); GET(cs, .15); GET(delta, .1); GET(cfl, .45); GET(end, 90); GET(frame, 1); GET(log, .5); GET(ks, .003); GET(thick, 1); GET(d50, 1.5e-4);
+    GET(dp, .25); GET(xa, -50); GET(xb, 50); GET(half, 10); GET(chalf, 5); GET(xl, 21); GET(floor, -4); GET(top, 1.5); GET(c0, 40); GET(alpha, .01); GET(cs, .15); GET(delta, .1); GET(cfl, .45); GET(end, 90); GET(frame, 1); GET(log, .5); GET(ks, .003); GET(d50, 1.5e-4);
     GET(tau_dep, .1); GET(tau_fresh, .15); GET(tau_native, .5); GET(m_fresh, 5e-4); GET(m_native, 2e-4); GET(dens_mud, 400); GET(dens_sand, 1600); GET(slab, .5); GET(ramp, 4); S.threads = num(text, "threads", 0); if (S.threads) omp_set_num_threads(S.threads);
     list(text, "level", S.level, 3); list(text, "conc", &S.conc[0][0], 6); if (list(text, "ws", S.ws, 2) < 2) { S.ws[0] = 5e-4; S.ws[1] = .015; } for (int g = 0; g < NG; g++) { char k[16]; double kx[2]; snprintf(k, 16, "gate%d", g); list(text, k, kx, 2); gx[g] = kx[0]; kind[g] = kx[1]; snprintf(k, 16, "opening%d", g); nop[g] = list(text, k, &op[g][0][0], 2 * MAXT) / 2; } nhold = list(text, "hold", &hold[0][0], 2 * MAXT) / 2;
-    double r = S.dp; h = 1.3 * r; cs2 = S.c0 * S.c0; csize = 2.02 * h; xh = S.thick / 2; shear0 = 0; bx = lround((S.xb - S.xa) / r); by = lround(S.half / r); int N = bx * by;
+    double r = S.dp; h = 1.3 * r; cs2 = S.c0 * S.c0; skin = .3 * r; cs[0] = .5 * r; cs[1] = cs[2] = (2 * h + skin) / 2 * 1.001; shear0 = 0; bx = lround((S.xb - S.xa) / r); by = lround(S.half / r); int N = bx * by;
     zb = calloc(N, 8); zb0 = calloc(N, 8); base = calloc(N, 8); fresh = calloc(N, 16); native = calloc(N, 16); tau = calloc(N, 8); ub = calloc(N, 8); vb = calloc(N, 8); cnt = calloc(N, 8); cb = calloc(N, 16); wetbed = calloc(N, 1);
     in = fopen(argv[2], "rb"); if (!in || fread(base, 8, N, in) != (size_t)N || fread(fresh, 16, N, in) != (size_t)N || fread(native, 16, N, in) != (size_t)N) { fprintf(stderr, "cannot read the bed\n"); return 2; } fclose(in);
     for (int c = 0; c < N; c++) wetbed[c] = inside(S.xa + (c / by + .5) * r, (c % by + .5) * r); heights(); memcpy(zb0, zb, N * 8);
 
     /* water, stacked on the bed up to each pool's level */
-    for (int turn = 0; turn < 2; turn++) { n = 0; for (int c = 0; c < N; c++) { if (!wetbed[c]) continue; double x = S.xa + (c / by + .5) * r, y = (c % by + .5) * r; int pool = x < gx[0] ? 0 : x < gx[1] ? 1 : 2; int shut = 0; for (int g = 0; g < NG; g++) if (fabs(x - gx[g]) < S.thick / 2 - 1e-6 && table(op[g], nop[g], 0) <= 0) shut = 1; if (shut) continue;
+    for (int turn = 0; turn < 2; turn++) { n = 0; for (int c = 0; c < N; c++) { if (!wetbed[c]) continue; double x = S.xa + (c / by + .5) * r, y = (c % by + .5) * r; int pool = x < gx[0] ? 0 : x < gx[1] ? 1 : 2;
             double lev = S.level[pool]; int k = lround((lev - zb[c]) / r); if (k < 1) continue; double s = (lev - zb[c]) / k; for (int q = 0; q < k; q++, n++) if (turn) { double z = zb[c] + (q + .5) * s; f[X][n] = x; f[Y][n] = y; f[Z][n] = z; f[D][n] = RHO * (1 + G * (lev - z) / cs2); f[VOL][n] = r * r * s; f[M][n] = f[D][n] * r * r * s; for (int m = 0; m < 2; m++) f[MUD + m][n] = S.conc[pool][m] * r * r * s; } }
-        if (!turn) { cap = n + 16; for (int k = 0; k < FIELDS; k++) { f[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); g_[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); memset(f[k], 0, cap * 4); } room = calloc(cap, 4); mu = calloc(cap, 4); cm = calloc(cap, 4); csa = calloc(cap, 4); ax = calloc(cap, 4); ay = calloc(cap, 4); az = calloc(cap, 4); dd = calloc(cap, 4); s2 = calloc(cap, 4); q1 = calloc(cap, 4); q2 = calloc(cap, 4); bcell = calloc(cap, 4); } }
+        if (!turn) { cap = n + 32; for (int k = 0; k < FIELDS; k++) { f[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); g_[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); memset(f[k], 0, cap * 4); memset(g_[k], 0, cap * 4); for (int q = n; k == X && q < cap; q++) f[k][q] = g_[k][q] = 1e6f; } room = calloc(cap, 4); mu = calloc(cap, 4); cm = calloc(cap, 4); csa = calloc(cap, 4); ax = calloc(cap, 4); ay = calloc(cap, 4); az = calloc(cap, 4); dd = calloc(cap, 4); full = calloc(cap, 4); s2 = calloc(cap, 4); q1 = calloc(cap, 4); q2 = calloc(cap, 4); nf = calloc(cap, 4); nw = calloc(cap, 4); slot = calloc(cap, 4); lf = malloc((size_t)cap * sizeof *lf); lw = malloc((size_t)cap * sizeof *lw); pick = malloc((size_t)cap * 2 * MAXN * 4); bcell = calloc(cap, 4); } }
 
     /* walls: every grid cell in solid ground that touches the water space, the floor, gates and pistons */
     int L = 3, zn = lround((S.top - S.floor) / r) + 6; for (int turn = 0; turn < 2; turn++) { nbx = 0;
@@ -221,39 +261,41 @@ int main(int argc, char **argv) {
         int more = lround(8 / r); for (int i = -more; i < bx + more; i++) for (int j = -L; j < by + L; j++) { double x = S.xa + (i + .5) * r, y = (j + .5) * r; int wet = inside(x, y), touch = 0;     /* the canal runs on 8 m for the moving ends */
             if (!wet) for (int a = -L; a <= L && !touch; a++) for (int e = -L; e <= L; e++) if (inside(x + a * r, y + e * r)) { touch = 1; break; }
             if (wet) for (int k = 0; k < L; k++) ADD(x, y, -(k + .5) * r, 1)
-            else if (touch) for (int k = -L - 8, slot = y > 0 && ((!kind[0] && fabs(x - gx[0]) < xh - 1e-6) || (!kind[1] && fabs(x - gx[1]) < xh - 1e-6)); k < (slot ? 0 : zn); k++) ADD(x, y, S.floor + (k + .5) * r, 0) }
-        for (int g = 0; g < NG; g++) { int ny = lround(S.chalf / r) * (kind[g] ? 1 : 2) + (kind[g] ? 0 : L);      /* a sector leaf is long enough to fill its own slot in the wall */
-            for (int i = 0; i < bx; i++) { double x = S.xa + (i + .5) * r; if (fabs(x - gx[g]) < S.thick / 2 - 1e-6) for (int j = 0; j < ny; j++) for (int k = 0; k < zn; k++) ADD(x, (j + .5) * r, S.floor + (k + .5) * r, 2 + g) } }
+            else if (touch) for (int k = -L - 8; k < zn; k++) ADD(x, y, S.floor + (k + .5) * r, 0) }
+        for (int g = 0; g < NG; g++) for (int i = -L; i < L; i++) for (int j = 0; j < lround(S.chalf / r); j++) for (int k = 0; k < zn; k++) ADD(gx[g] + (i + .5) * r, (j + .5) * r, S.floor + (k + .5) * r, 2 + g)
         for (int e = 0; e < 2; e++) for (int i = 0; i < L; i++) for (int j = 0; j < by; j++) for (int k = -8; k < zn; k++) ADD(e ? S.xb + (i + .5) * r : S.xa - (i + .5) * r, (j + .5) * r, S.floor + (k + .5) * r, 10 + e)
-        if (!turn) { for (int k = 0; k < 3; k++) home[k] = calloc(nbx, 4); part = calloc(nbx, 1); for (int k = 0; k < 8; k++) { b[k] = aligned_alloc(64, (nbx * 4 + 63) / 64 * 64); bs[k] = aligned_alloc(64, (nbx * 4 + 63) / 64 * 64); } } }
-    cell = malloc((n > nbx ? n : nbx) * sizeof(int)); lo[0] = S.xa - 9 - csize; lo[1] = -3 * csize; lo[2] = S.floor - 4 * csize; nc[0] = (S.xb - S.xa + 18) / csize + 4; nc[1] = S.half / csize + 7; nc[2] = (S.top - S.floor + 6) / csize + 6; start = calloc((size_t)nc[0] * nc[1] * nc[2] + 3, 4); bstart = calloc((size_t)nc[0] * nc[1] * nc[2] + 3, 4);
+        if (!turn) { for (int k = 0; k < 3; k++) home[k] = calloc(nbx, 4); part = calloc(nbx, 1); for (int k = 0; k < 8; k++) { b[k] = calloc(nbx + 32, 4); bs[k] = calloc(nbx + 32, 4); for (int q = nbx; k == BX && q < nbx + 32; q++) b[k][q] = bs[k][q] = 1e6f; } } }
+    cell = malloc((n > nbx ? n : nbx) * sizeof(int)); lo[0] = S.xa - 9; lo[1] = -3 * r - cs[1]; lo[2] = S.floor - 12 * r - cs[2]; nc[0] = (S.xb + 9 - lo[0]) / cs[0] + 1; nc[1] = (S.half + 3 * r - lo[1]) / cs[1] + 2; nc[2] = (S.top + 6 * r + 2 - lo[2]) / cs[2] + 2; start = calloc((size_t)nc[0] * nc[1] * nc[2] + 3, 4); bstart = calloc((size_t)nc[0] * nc[1] * nc[2] + 3, 4);
     printf("%d water particles, %d wall particles\n", n, nbx); fflush(stdout); walls(); bin(n, f, FIELDS, g_, start); for (int k = 0; k < FIELDS; k++) { R *q = f[k]; f[k] = g_[k]; g_[k] = q; }
 
     char name[1024]; snprintf(name, 1024, "%s.frames", argv[3]); FILE *fr = fopen(name, "wb"); snprintf(name, 1024, "%s.log", argv[3]); FILE *lg = fopen(name, "w"); if (!fr || !lg) return 2; int hd[4] = { bx, by, n, 0 }; fwrite(hd, 4, 4, fr);
-    fprintf(lg, "# t gate0 gate1 low chamber high flow0 flow1 mudwater sandwater mudeaten sandeaten mudset sandset umax\n"); double t = 0, nextf = 0, nextl = 0, umax = 0, begin = omp_get_wtime(), vol0[2] = {0, 0}, vt = 0, nextb = 0; long step = 0; int hi = 0;
+    fprintf(lg, "# t gate0 gate1 low chamber high flow0 flow1 mudwater sandwater mudeaten sandeaten mudset sandset umax\n"); double t = 0, nextf = 0, nextl = 0, umax = 0, begin = omp_get_wtime(), vol0[2] = {0, 0}, vt = 0, nextb = 0, moved = 1e9; long step = 0, sorts = 0; int hi = 0;
     while (t < S.end - 1e-9) {
         while (hi < nhold && t >= hold[hi][0]) rest(hold[hi++][1]);
         double dt = S.cfl * h / (S.c0 + umax); if (t + dt > S.end) dt = S.end - t;
+        for (int g = 0; g < NG; g++) gateo[g] = table(op[g], nop[g], t);
+        if (moved > .5 * skin) { walls(); bin(n, f, FIELDS, g_, start); for (int k = 0; k < FIELDS; k++) { R *q = f[k]; f[k] = g_[k]; g_[k] = q; } if (lists()) { fprintf(stderr, "water bunched up at t = %g s\n", t); return 1; } moved = 0; sorts++; }
         #pragma omp parallel for
-        for (int i = 0; i < n; i++) { f[P][i] = cs2 * (f[D][i] - RHO); room[i] = f[M][i] / f[D][i]; mu[i] = RHO * (S.alpha * S.c0 * h / 10 + f[NUT][i]); }
+        for (int i = 0; i < n; i++) { f[P][i] = fmaxf(cs2 * (f[D][i] - RHO), 0.f);                    /* water does not pull */
+             room[i] = f[M][i] / f[D][i]; mu[i] = RHO * (S.alpha * S.c0 * h / 10 + f[NUT][i]); }
         forces(); umax = 0; double z0 = S.ks / 30, damp = t < S.ramp ? exp(-dt * 2 * (1 - t / S.ramp)) : 1;
         #pragma omp parallel for reduction(max:umax)
         for (int i = 0; i < n; i++) { double a = ax[i], e = ay[i], u = f[U][i], v = f[V][i], w = f[W][i]; int c = bedat(f[X][i], f[Y][i]); double hg = f[Z][i] - zb[c]; if (hg < S.dp) { double sp = hypot(u, v), k = KAPPA / log(fmax(hg / z0, 3)), dr = k * k * sp / S.dp; dr = 1 / (1 + dr * dt); u *= dr; v *= dr; }
             u = (u + a * dt) * damp; v = (v + e * dt) * damp; w = (w + az[i] * dt) * damp; f[U][i] = u; f[V][i] = v; f[W][i] = w; f[NUT][i] = S.cs * S.cs * S.dp * S.dp * sqrtf(s2[i]); double m = u*u + v*v + w*w; if (m > umax) umax = m; }
         umax = sqrt(umax); if (!(umax < 60)) { fprintf(stderr, "blew up at t = %g s\n", t); return 1; }
-        for (int g = 0; g < NG; g++) { double o = table(op[g], nop[g], t); gatev[g] = (table(op[g], nop[g], t + dt) - o) / dt; gateo[g] = o; }
         #pragma omp parallel for
         for (int i = 0; i < n; i++) { cm[i] = f[MUD][i] / f[VOL][i]; csa[i] = f[SAND][i] / f[VOL][i]; mu[i] = f[NUT][i] + 1e-4; }
         density(dt);
         long bad = 0;
         #pragma omp parallel for reduction(+:bad)
-        for (int i = 0; i < n; i++) { f[D][i] += dd[i] * dt; f[X][i] += f[U][i] * dt; f[Y][i] += f[V][i] * dt; f[Z][i] += f[W][i] * dt; R a = f[MUD][i] + q1[i] * dt * f[VOL][i], e = f[SAND][i] + q2[i] * dt * f[VOL][i]; f[MUD][i] = a; f[SAND][i] = e; int c = bedat(f[X][i], f[Y][i]); double under = zb[c] - f[Z][i]; if (under > 0) { f[Z][i] = zb[c] + .2 * S.dp; f[W][i] = 0; } bad += back(i); }
+        for (int i = 0; i < n; i++) { double x0 = f[X][i], tight = full[i] / 1.03 - f[D][i]; if (tight > 0) dd[i] += tight * 20;          /* packed closer than its density says: push back */
+            f[D][i] = fmin(fmax(f[D][i] + dd[i] * dt, 0.99 * RHO), 1.2 * RHO); f[X][i] += f[U][i] * dt; f[Y][i] += f[V][i] * dt; f[Z][i] += f[W][i] * dt; R a = f[MUD][i] + q1[i] * dt * f[VOL][i], e = f[SAND][i] + q2[i] * dt * f[VOL][i]; f[MUD][i] = a; f[SAND][i] = e; int c = bedat(f[X][i], f[Y][i]); double under = zb[c] - f[Z][i]; if (under > 0) { f[Z][i] = zb[c] + .2 * S.dp; f[W][i] = 0; } bad += back(i, x0); }
         caught += bad;
         if (step % 5 == 0) { bedstep(5 * dt, t); }
         /* the ends move so that each approach acts as an endless canal at its own level */
         if (step % 10 == 0) for (int e = 0; e < 2; e++) { double x0 = e ? S.xb + wallpos[1] : S.xa + wallpos[0], lv = e ? level_near(x0 - 3, x0) : level_near(x0, x0 + 3), depth = S.level[e * 2] - S.floor, want = sqrt(G / depth) * (S.level[e * 2] - lv); want = fmax(fmin(want, 1), -1) * (t < S.ramp ? 0 : 1); wallv[e] += .3 * ((e ? -want : want) - wallv[e]); }
-        for (int e = 0; e < 2; e++) wallpos[e] += wallv[e] * dt;
-        t += dt; step++; if (t >= nextb) { heights(); nextb = t + .5; } walls(); bin(n, f, FIELDS, g_, start); for (int k = 0; k < FIELDS; k++) { R *q = f[k]; f[k] = g_[k]; g_[k] = q; }
+        for (int e = 0; e < 2; e++) wallpos[e] += wallv[e] * dt; push_ends(dt); moved += (umax + .1) * dt;
+        t += dt; step++; if (t >= nextb) { heights(); nextb = t + .5; moved = 1e9; }
         if (t >= nextl) { nextl += S.log; double v[2] = {0, 0}, m1 = 0, m2 = 0; 
             #pragma omp parallel for reduction(+:v[:2], m1, m2)
             for (int i = 0; i < n; i++) { if (f[X][i] < gx[0]) v[0] += f[VOL][i]; if (f[X][i] > gx[1]) v[1] += f[VOL][i]; m1 += f[MUD][i]; m2 += f[SAND][i]; }
@@ -263,5 +305,5 @@ int main(int argc, char **argv) {
         if (step % 2000 == 0) { double s = omp_get_wtime() - begin; printf("t = %.1f s, %ld steps, %.0f s, %.1f million particles a second, fastest %.1f m/s\n", t, step, s, step * (double)n / s / 1e6, umax); fflush(stdout); }
     }
     while (hi < nhold) rest(hold[hi++][1]);
-    save(fr, t); fclose(fr); fclose(lg); snprintf(name, 1024, "%s.bed", argv[3]); FILE *o = fopen(name, "wb"); fwrite(base, 8, N, o); fwrite(fresh, 16, N, o); fwrite(native, 16, N, o); fclose(o); printf("done %ld steps %.0f s, %ld grains put back out of solid ground\n", step, omp_get_wtime() - begin, caught); return 0;
+    save(fr, t); fclose(fr); fclose(lg); snprintf(name, 1024, "%s.bed", argv[3]); FILE *o = fopen(name, "wb"); fwrite(base, 8, N, o); fwrite(fresh, 16, N, o); fwrite(native, 16, N, o); fclose(o); printf("done %ld steps %.0f s, %ld grains put back out of solid ground, %ld sorts\n", step, omp_get_wtime() - begin, caught, sorts); return 0;
 }

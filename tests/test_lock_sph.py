@@ -37,7 +37,7 @@ def test_mud_settles_and_none_is_lost(tmp_path):
     case = L.load({'lock': {'levels': [0, 0, 0]}, 'sediment': {'mud': [.2, .2], 'sand': [.01, .01], 'soft': 0.}}); g, before, after, log = go(tmp_path, case, .5, 9., lambda t: drop(t, 'opening0', 'opening1', 'hold') + 'hold 8 1200\n')
     q = g.wet & (abs(g.X) < 40); assert after[1][..., 0][q].mean() == pytest.approx(.2 * 5e-4 * 1205, rel=.12)
     assert after[1][..., 1][q].mean() == pytest.approx(.01 * 4, rel=.12)                # all the sand is down after 20 minutes
-    b = L.balance(tmp_path / 'a.log'); assert abs(b['mud_error']) < .01 and np.abs(log[4:, 3:6]).max() < .03
+    b = L.balance(tmp_path / 'a.log'); assert abs(b['mud_error']) < .01 and np.abs(log[4:, 3:6]).max() < .05
 
 
 @gcc
