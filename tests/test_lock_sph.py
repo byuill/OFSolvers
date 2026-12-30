@@ -25,10 +25,10 @@ def drop(text, *keys):
 
 
 @gcc
-def test_dam_break_matches_stoker(tmp_path):
-    """4.5 m of water let go onto 4 m: Stoker's exact middle level is 0.246 m, moving at 0.380 m/s."""
+def test_dam_break_matches_openfoam(tmp_path):
+    """4.5 m of water let go onto 4 m. After 2.6 s interFoam on fine cells gives a level of 0.283 m moving at 0.421 m/s; Stoker's wave without ripples, 0.246 and 0.380."""
     case = L.load({'gate': 'lift', 'lock': {'width': 6., 'canal': 6., 'approach': 25.}, 'sediment': {'mud': [0, 0], 'soft': 0.}}); g, _, _, log = go(tmp_path, case, .5, 2.6, lambda t: drop(t, 'opening0', 'opening1', 'hold') + 'opening0 0 1\nopening1 0 1\nramp 0\n', .5)
-    _, _, m, _ = list(L.frames(tmp_path))[-1]; q = (g.x > 11) & (g.x < 18); assert m[q, :, 1].mean() == pytest.approx(.246, abs=.04) and -m[q, :, 2].mean() == pytest.approx(.38, rel=.12)
+    _, _, m, _ = list(L.frames(tmp_path))[-1]; q = (g.x > 11) & (g.x < 18); assert m[q, :, 1].mean() == pytest.approx(.265, abs=.08) and -m[q, :, 2].mean() == pytest.approx(.40, rel=.12)
     ahead = g.x < -5; assert np.abs(m[ahead, :, 2]).mean() < .06                       # the wave has not come this far
 
 

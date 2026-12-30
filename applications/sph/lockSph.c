@@ -20,7 +20,7 @@
 #define MAXT 64
 typedef float R;
 
-static struct { double dp, xa, xb, half, chalf, xl, floor, top, c0, alpha, cs, delta, cfl, end, frame, log, ks, level[3], conc[3][2],
+static struct { double dp, xa, xb, half, chalf, xl, floor, top, c0, alpha, cs, delta, cfl, calm, even, end, frame, log, ks, level[3], conc[3][2],
     ws[2], d50, tau_dep, tau_fresh, tau_native, m_fresh, m_native, dens_mud, dens_sand, slab, ramp; int threads; } S;
 static int kind[NG], nop[NG], nhold; static double op[NG][MAXT][2], hold[MAXT][2], gx[NG];
 
@@ -32,7 +32,7 @@ static double table(double (*a)[2], int n, double t) { if (n < 1) return 0; if (
 /* ---- particles ---- */
 #define FIELDS 13
 enum { X, Y, Z, U, V, W, D, P, M, VOL, NUT, MUD, SAND };
-static int n, cap; static R *f[FIELDS], *g_[FIELDS], *room, *mu, *cm, *csa, *ax, *ay, *az, *dd, *full, *s2, *q1, *q2; static int *cell;
+static int n, cap; static R *f[FIELDS], *g_[FIELDS], *room, *mu, *cm, *csa, *ax, *ay, *az, *dd, *full, *s2, *q1, *q2, *hx, *hy, *hz; static int *cell;
 static int nb; static R *b[8], *bs[8]; enum { BX, BY, BZ, BU, BV, BW, BVOL, BK };            /* walls: position, speed, volume, on or off */
 static int nbx; static R *home[3]; static signed char *part;                                 /* part: 0 wall, 1 floor, 2.. gate, 10 11 pistons */
 static R h, cs2, lo[3]; static int nc[3]; static int *start, *bstart; static double cs[3], skin;                                                                 /* cells: short along x, half a reach across */
@@ -129,24 +129,39 @@ static inline V8 root(V8 a) {
 #endif
 }
 static inline R total(V8 a) { return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7])); }
-typedef R Buf[15][MAXN];
+typedef R Buf[16][MAXN];
 static inline void fetch(const R *from, const int *A, R *to, R spare) { int m = A[0]; for (int k = 0; k < m; k++) to[k] = from[A[k + 1]]; for (int k = m; k < m + 8; k++) to[k] = spare; }
 #define NEAR(p) const V8 rx = xi - AT8(p[0] + j), ry = yi - AT8(p[1] + j), rz = zi - AT8(p[2] + j), r2 = rx*rx + ry*ry + rz*rz; const I8 in = r2 < rc2; const V8 t = 1.f - (.5f * hinv) * root(r2), t3 = (V8)((I8)(t * t * t) & in), F = kf * t3
 #define EACH(N, L) for (int m = 0; m < N; m++) for (int j = (L)[2 * m], v = ((L)[2 * m + 1] + 7) / 8; v > 0; v--, j += 8)
 
+/* Height of the water surface over each map cell, averaged with its neighbours on the same side of the gates. */
+static float *top_;
+static void surface(void) {
+    int N = bx * by; static double *a; if (!a) { a = malloc(N * 8); top_ = malloc(N * 4); } memset(a, 0, N * 8);
+    for (int i = 0; i < n; i++) a[bedat(f[X][i], f[Y][i])] += f[M][i] / f[D][i];
+    #pragma omp parallel for
+    for (int c = 0; c < N; c++) { int i0 = c / by, j0 = c % by; double s = 0, x0 = S.xa + (i0 + .5) * S.dp; int m = 0;
+        for (int i = i0 - 1; i <= i0 + 1; i++) for (int j = j0 - 1; j <= j0 + 1; j++) { if (i < 0 || i >= bx || j < 0 || j >= by) continue; int d = i * by + j; double x = S.xa + (i + .5) * S.dp; if (!wetbed[d] || (x - gx[0]) * (x0 - gx[0]) < 0 || (x - gx[1]) * (x0 - gx[1]) < 0) continue; s += zb[d] + a[d] / (S.dp * S.dp); m++; }
+        top_[c] = m ? s / m : S.floor; }
+}
+
 static void forces(void) {
-    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, rg = RHO * G, wv = S.dp * S.dp * S.dp;
+    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, rg = RHO * G, wv = S.dp * S.dp * S.dp, zref = fmin(S.level[0], fmin(S.level[1], S.level[2]));
     #pragma omp parallel
     { static _Thread_local Buf bf;
     #pragma omp for schedule(dynamic, 256)
     for (int i = 0; i < n; i++) {
-        const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], pi = f[P][i], mi = mu[i], ri = 1.f / f[D][i]; V8 fx = {0}, fy = {0}, fz = {0}, ss = {0}; int one[2] = {0, 0}, two[2] = {0, 0}, na = nf[i], nz = nw[i]; const int *A = lf[i], *B = lw[i];
+        const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], pi = f[P][i], mi = mu[i], ri = 1.f / f[D][i]; V8 fx = {0}, fy = {0}, fz = {0}, ss = {0}, cx = {0}, cy = {0}, cz = {0}, kx = {0}, ky = {0}, kz = {0}; const R p2 = 2 * rg * (zref - zi); int one[2] = {0, 0}, two[2] = {0, 0}, na = nf[i], nz = nw[i]; const int *A = lf[i], *B = lw[i];
         const R *w[9] = { f[X], f[Y], f[Z], f[U], f[V], f[W], f[P], room, mu }, *g[3] = { b[BX], b[BY], b[BZ] };
-        if (slot[i] >= 0) { const int *K = pick + (size_t)slot[i] * 2 * MAXN; for (int k = 0; k < 9; k++) { fetch(w[k], K, bf[k], k ? 0 : 1e6f); w[k] = bf[k]; } for (int k = 0; k < 3; k++) { fetch(g[k], K + MAXN, bf[11 + k], k ? 0 : 1e6f); g[k] = bf[11 + k]; } one[1] = K[0]; two[1] = K[MAXN]; A = one; B = two; na = nz = 1; }
+        if (slot[i] >= 0) { const int *K = pick + (size_t)slot[i] * 2 * MAXN; for (int k = 0; k < 9; k++) { fetch(w[k], K, bf[k], k ? 0 : 1e6f); w[k] = bf[k]; } for (int k = 0; k < 3; k++) { fetch(g[k], K + MAXN, bf[12 + k], k ? 0 : 1e6f); g[k] = bf[12 + k]; } one[1] = K[0]; two[1] = K[MAXN]; A = one; B = two; na = nz = 1; }
         EACH(na, A) { NEAR(w); const V8 du = ui - AT8(w[3] + j), dv = vi - AT8(w[4] + j), dw = wi - AT8(w[5] + j), vf = AT8(w[7] + j) * F, pr = -vf * (pi + AT8(w[6] + j)), k2 = vf * r2 / (r2 + eta), vs = (mi + AT8(w[8] + j)) * k2;
-            fx += pr * rx + vs * du; fy += pr * ry + vs * dv; fz += pr * rz + vs * dw; ss -= k2 * (du*du + dv*dv + dw*dw); }
-        EACH(nz, B) { NEAR(g); const V8 up = pi + rg * rz, pw = (V8)((I8)up & (up > 0)), pr = -wv * (pi + pw) * F; fx += pr * rx; fy += pr * ry; fz += pr * rz; }
-        ax[i] = total(fx) * ri; ay[i] = total(fy) * ri; az[i] = total(fz) * ri - G; s2[i] = fmaxf(total(ss), 0);
+            fx += pr * rx + vs * du; fy += pr * ry + vs * dv; fz += pr * rz + vs * dw; ss -= k2 * (du*du + dv*dv + dw*dw);
+            const V8 st = vf * (p2 + rg * rz); cx += vf * rx; cy += vf * ry; cz += vf * rz; kx += st * rx; ky += st * ry; kz += st * rz; }
+        EACH(nz, B) { NEAR(g); const V8 up = pi + rg * rz, pw = (V8)((I8)up & (up > 0)), pr = -wv * (pi + pw) * F; fx += pr * rx; fy += pr * ry; fz += pr * rz;
+            const V8 vf = wv * F, st = vf * (p2 + rg * rz); cx += vf * rx; cy += vf * ry; cz += vf * rz; kx += st * rx; ky += st * ry; kz += st * rz; }
+        ax[i] = total(fx) * ri; ay[i] = total(fy) * ri; az[i] = total(fz) * ri - G; hx[i] = hy[i] = hz[i] = 0;
+        const R under = (top_[bedat(xi, yi)] - zi) / h - 1.5f; if (under > 0) { const R fade = fminf(under, 1), c = S.calm * fade; ax[i] += c * ri * total(kx); ay[i] += c * ri * total(ky); az[i] += c * (ri * total(kz) + G);          /* well under the surface: leave the still-water push out, exactly as gravity is */
+            R gx_ = total(cx), gy_ = total(cy), gz_ = total(cz), sp = sqrtf(ui*ui + vi*vi + wi*wi) + .05f, k = -S.even * fade * h * sp, m = sqrtf(gx_*gx_ + gy_*gy_ + gz_*gz_) * h * S.even; if (m > .5f) k *= .5f / m; hx[i] = k * gx_; hy[i] = k * gy_; hz[i] = k * gz_; } s2[i] = fmaxf(total(ss), 0);
     } }
 }
 
@@ -243,7 +258,7 @@ static void save(FILE *o, double t) {                                          /
 int main(int argc, char **argv) {
     if (argc < 4) return 2; FILE *in = fopen(argv[1], "r"); if (!in) return 2; static char text[65536]; text[0] = '\n'; size_t got = fread(text + 1, 1, sizeof text - 2, in); text[got + 1] = 0; fclose(in);
     #define GET(k, d) S.k = num(text, #k, d)
-    GET(dp, .25); GET(xa, -50); GET(xb, 50); GET(half, 10); GET(chalf, 5); GET(xl, 21); GET(floor, -4); GET(top, 1.5); GET(c0, 40); GET(alpha, .01); GET(cs, .15); GET(delta, .1); GET(cfl, .45); GET(end, 90); GET(frame, 1); GET(log, .5); GET(ks, .003); GET(d50, 1.5e-4);
+    GET(dp, .25); GET(xa, -50); GET(xb, 50); GET(half, 10); GET(chalf, 5); GET(xl, 21); GET(floor, -4); GET(top, 1.5); GET(c0, 40); GET(alpha, .01); GET(cs, .15); GET(delta, .1); GET(cfl, .45); GET(calm, 1); GET(even, 8); GET(end, 90); GET(frame, 1); GET(log, .5); GET(ks, .003); GET(d50, 1.5e-4);
     GET(tau_dep, .1); GET(tau_fresh, .15); GET(tau_native, .5); GET(m_fresh, 5e-4); GET(m_native, 2e-4); GET(dens_mud, 400); GET(dens_sand, 1600); GET(slab, .5); GET(ramp, 4); S.threads = num(text, "threads", 0); if (S.threads) omp_set_num_threads(S.threads);
     list(text, "level", S.level, 3); list(text, "conc", &S.conc[0][0], 6); if (list(text, "ws", S.ws, 2) < 2) { S.ws[0] = 5e-4; S.ws[1] = .015; } for (int g = 0; g < NG; g++) { char k[16]; double kx[2]; snprintf(k, 16, "gate%d", g); list(text, k, kx, 2); gx[g] = kx[0]; kind[g] = kx[1]; snprintf(k, 16, "opening%d", g); nop[g] = list(text, k, &op[g][0][0], 2 * MAXT) / 2; } nhold = list(text, "hold", &hold[0][0], 2 * MAXT) / 2;
     double r = S.dp; h = 1.3 * r; cs2 = S.c0 * S.c0; skin = .3 * r; cs[0] = .5 * r; cs[1] = cs[2] = (2 * h + skin) / 2 * 1.001; shear0 = 0; bx = lround((S.xb - S.xa) / r); by = lround(S.half / r); int N = bx * by;
@@ -254,7 +269,7 @@ int main(int argc, char **argv) {
     /* water, stacked on the bed up to each pool's level */
     for (int turn = 0; turn < 2; turn++) { n = 0; for (int c = 0; c < N; c++) { if (!wetbed[c]) continue; double x = S.xa + (c / by + .5) * r, y = (c % by + .5) * r; int pool = x < gx[0] ? 0 : x < gx[1] ? 1 : 2;
             double lev = S.level[pool]; int k = lround((lev - zb[c]) / r); if (k < 1) continue; double s = (lev - zb[c]) / k; for (int q = 0; q < k; q++, n++) if (turn) { double z = zb[c] + (q + .5) * s; f[X][n] = x; f[Y][n] = y; f[Z][n] = z; f[D][n] = RHO * (1 + G * (lev - z) / cs2); f[VOL][n] = r * r * s; f[M][n] = f[D][n] * r * r * s; for (int m = 0; m < 2; m++) f[MUD + m][n] = S.conc[pool][m] * r * r * s; } }
-        if (!turn) { cap = n + 32; for (int k = 0; k < FIELDS; k++) { f[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); g_[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); memset(f[k], 0, cap * 4); memset(g_[k], 0, cap * 4); for (int q = n; k == X && q < cap; q++) f[k][q] = g_[k][q] = 1e6f; } room = calloc(cap, 4); mu = calloc(cap, 4); cm = calloc(cap, 4); csa = calloc(cap, 4); ax = calloc(cap, 4); ay = calloc(cap, 4); az = calloc(cap, 4); dd = calloc(cap, 4); full = calloc(cap, 4); s2 = calloc(cap, 4); q1 = calloc(cap, 4); q2 = calloc(cap, 4); nf = calloc(cap, 4); nw = calloc(cap, 4); slot = calloc(cap, 4); lf = malloc((size_t)cap * sizeof *lf); lw = malloc((size_t)cap * sizeof *lw); pick = malloc((size_t)cap * 2 * MAXN * 4); bcell = calloc(cap, 4); } }
+        if (!turn) { cap = n + 32; for (int k = 0; k < FIELDS; k++) { f[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); g_[k] = aligned_alloc(64, (cap * 4 + 63) / 64 * 64); memset(f[k], 0, cap * 4); memset(g_[k], 0, cap * 4); for (int q = n; k == X && q < cap; q++) f[k][q] = g_[k][q] = 1e6f; } room = calloc(cap, 4); mu = calloc(cap, 4); cm = calloc(cap, 4); csa = calloc(cap, 4); ax = calloc(cap, 4); ay = calloc(cap, 4); az = calloc(cap, 4); dd = calloc(cap, 4); full = calloc(cap, 4); s2 = calloc(cap, 4); q1 = calloc(cap, 4); q2 = calloc(cap, 4); hx = calloc(cap, 4); hy = calloc(cap, 4); hz = calloc(cap, 4); nf = calloc(cap, 4); nw = calloc(cap, 4); slot = calloc(cap, 4); lf = malloc((size_t)cap * sizeof *lf); lw = malloc((size_t)cap * sizeof *lw); pick = malloc((size_t)cap * 2 * MAXN * 4); bcell = calloc(cap, 4); } }
 
     /* walls: every grid cell in solid ground that touches the water space, the floor, gates and pistons */
     int L = 3, zn = lround((S.top - S.floor) / r) + 6; for (int turn = 0; turn < 2; turn++) { nbx = 0;
@@ -279,6 +294,7 @@ int main(int argc, char **argv) {
         #pragma omp parallel for
         for (int i = 0; i < n; i++) { f[P][i] = cs2 * (f[D][i] - RHO);
              room[i] = f[M][i] / f[D][i]; mu[i] = RHO * (S.alpha * S.c0 * h / 10 + f[NUT][i]); }
+        if (step % 5 == 0) surface();
         forces(); umax = 0; double z0 = S.ks / 30, damp = t < S.ramp ? exp(-dt * 2 * (1 - t / S.ramp)) : 1;
         #pragma omp parallel for reduction(max:umax)
         for (int i = 0; i < n; i++) { double a = ax[i], e = ay[i], u = f[U][i], v = f[V][i], w = f[W][i]; int c = bedat(f[X][i], f[Y][i]); double hg = f[Z][i] - zb[c]; if (hg < S.dp) { double sp = hypot(u, v), k = KAPPA / log(fmax(hg / z0, 3)), dr = k * k * sp / S.dp; dr = 1 / (1 + dr * dt); u *= dr; v *= dr; }
@@ -290,7 +306,7 @@ int main(int argc, char **argv) {
         long bad = 0;
         #pragma omp parallel for reduction(+:bad)
         for (int i = 0; i < n; i++) { double x0 = f[X][i], tight = full[i] / 1.03 - f[D][i]; if (tight > 0) dd[i] += tight * 20;          /* packed closer than its density says: push back */
-            f[D][i] = fmin(fmax(f[D][i] + dd[i] * dt, 0.9 * RHO), 1.2 * RHO); f[X][i] += f[U][i] * dt; f[Y][i] += f[V][i] * dt; f[Z][i] += f[W][i] * dt; R a = f[MUD][i] + q1[i] * dt * f[VOL][i], e = f[SAND][i] + q2[i] * dt * f[VOL][i]; f[MUD][i] = a; f[SAND][i] = e; int c = bedat(f[X][i], f[Y][i]); double under = zb[c] - f[Z][i]; if (under > 0) { f[Z][i] = zb[c] + .2 * S.dp; f[W][i] = 0; } bad += back(i, x0); }
+            f[D][i] = fmin(fmax(f[D][i] + dd[i] * dt, 0.9 * RHO), 1.2 * RHO); f[X][i] += (f[U][i] + hx[i]) * dt; f[Y][i] += (f[V][i] + hy[i]) * dt; f[Z][i] += (f[W][i] + hz[i]) * dt; R a = f[MUD][i] + q1[i] * dt * f[VOL][i], e = f[SAND][i] + q2[i] * dt * f[VOL][i]; f[MUD][i] = a; f[SAND][i] = e; int c = bedat(f[X][i], f[Y][i]); double under = zb[c] - f[Z][i]; if (under > 0) { f[Z][i] = zb[c] + .2 * S.dp; f[W][i] = 0; } bad += back(i, x0); }
         caught += bad;
         if (step % 5 == 0) { bedstep(5 * dt, t); }
         /* the ends move so that each approach acts as an endless canal at its own level */
