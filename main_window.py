@@ -43,6 +43,7 @@ from wizard_banner import WizardBanner
 from flume_tab import FlumeTab
 from tracer_tab import TracerTab
 from bank_tab import BankTab
+from lock_gates_tab import LockGatesTab
 from vessel_tab import VesselTab
 
 
@@ -167,6 +168,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tab_bank, 'Bank stability')
         self.tab_bank.command_requested.connect(self._run_tracer_command)
         self.tab_bank.shape_ready.connect(self._use_bank_shape)
+        self.tab_gates = LockGatesTab()
+        self.tabs.addTab(self.tab_gates, 'Lock gates: shoaling and scour')
+        self.tab_gates.command_requested.connect(self._run_tracer_command)
 
         # Tab 8: Execution & Monitoring
         self.tab_execution = ExecutionTab()
@@ -197,7 +201,7 @@ class MainWindow(QMainWindow):
         self._navigation_items = {}
         w = self.tabs.indexOf
         groups = [('PLAN', [0]), ('PREPROCESS', [1, 2, 3]), ('PHYSICS', [4, 5, 6]),
-                  ('SPECIALIZED', [w(self.tab_vessel), w(self.tab_bank), w(self.tab_flume), w(self.tab_tracers)]),
+                  ('SPECIALIZED', [w(self.tab_vessel), w(self.tab_gates), w(self.tab_bank), w(self.tab_flume), w(self.tab_tracers)]),
                   ('RUN AND REVIEW', [w(self.tab_execution), w(self.tab_diagnostics)])]
         for name, indices in groups:
             group = QTreeWidgetItem([name])
@@ -233,6 +237,7 @@ class MainWindow(QMainWindow):
             'Configure large physical particles, contact and boundary behavior for replay in saved carrier flow.',
             'Build a canal, vessel, lock and gates; add sediment from the bed and open ends; see waves, erosion and shoaling.',
             'Check whether a layered bank stands or falls as water levels change, using levels from the flow models, a file or a table.',
+            'Work the gates of a lock and see where mud settles and where the jets scour. No vessel, salt or bank wear.',
             'Check case files and the native mesh, execute commands, and retain their logs and settings.',
             'Review residuals, Courant numbers, conservation, computational cost and error context; compare runs.',
         ]
@@ -616,7 +621,7 @@ class MainWindow(QMainWindow):
         self.case_dir = str(folder)
         self.case_dir_edit.setText(self.case_dir)
         for tab in (self.tab_geometry, self.tab_mesh, self.tab_boundaries, self.tab_turbulence,
-                    self.tab_execution, self.tab_terrain, self.tab_sediment, self.tab_flume, self.tab_tracers, self.tab_vessel, self.tab_bank, self.tab_diagnostics):
+                    self.tab_execution, self.tab_terrain, self.tab_sediment, self.tab_flume, self.tab_tracers, self.tab_vessel, self.tab_bank, self.tab_gates, self.tab_diagnostics):
             tab.set_case_directory(self.case_dir)
         self.case_directory_changed.emit(self.case_dir)
         self.workflow.setCurrentIndex(1 if (folder/'tracers.json').is_file() else 0)

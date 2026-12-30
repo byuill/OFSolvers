@@ -36,10 +36,10 @@ def load(path):
         if odd:
             raise ValueError(f'Unknown {part} setting: {", ".join(sorted(odd))}')
         out[part] = {**defaults, **given}
-    odd = set(case) - set(NEEDS) - {'name', 'gate', 'stages', 'lockages_per_day', 'about'}
+    odd = set(case) - set(NEEDS) - {'name', 'gate', 'stages', 'lockages_per_day', 'about', 'size'}
     if odd:
         raise ValueError('Unknown setting: ' + ', '.join(sorted(odd)))
-    out.update(name=case.get('name', 'lock'), gate=case.get('gate', 'sector'), stages=case.get('stages', [1]), lockages_per_day=case.get('lockages_per_day', 15))
+    out.update(name=case.get('name', 'lock'), gate=case.get('gate', 'sector'), stages=case.get('stages', [1]), size=case.get('size', 1 / 3), lockages_per_day=case.get('lockages_per_day', 15))
     if out['gate'] not in KINDS:
         raise ValueError('gate must be one of ' + ', '.join(KINDS))
     return out
@@ -59,12 +59,18 @@ def program():
 
 
 class Grid:
+    """Map cells and wet area. Every length is rounded to whole particles."""
     def __init__(self, case, size):
-        k = case['lock']; self.dx = size; self.xl = k['length'] / 2 + k['wall']; self.end = self.xl + k['approach']; self.half, self.chalf = k['canal'] / 2, k['width'] / 2
-        for name, v in (('half the canal', self.half), ('half the chamber', self.chalf), ('the distance to the ends', self.end), ('half the chamber length', k['length'] / 2)):
-            if abs(v / size - round(v / size)) > .01:
-                raise ValueError(f'{name} ({v:g} m) must be a whole number of particles of {size:g} m')
-        self.size = size = self.end / round(self.end / size); self.dx = size; self.nx, self.ny = round(2 * self.end / size), round(self.half / size); self.x = -self.end + (np.arange(self.nx) + .5) * size; self.y = (np.arange(self.ny) + .5) * size; X, Y = np.meshgrid(self.x, self.y, indexing='ij'); self.wet = Y < np.where(abs(X) < self.xl, self.chalf, self.half); self.X, self.Y = X, Y
+        k = case['lock']; self.dx = self.size = size; snap = lambda v: round(v / size) * size; self.half, self.chalf, self.gate, self.wall = snap(k['canal'] / 2), snap(k['width'] / 2), snap(k['length'] / 2), max(snap(k['wall']), size); self.xl = self.gate + self.wall; self.end = self.xl + max(snap(k['approach']), 10 * size)
+        if self.chalf < 4 * size:
+            raise ValueError(f'The chamber is only {2 * self.chalf / size:.0f} particles wide; use particles of {self.chalf / 5:.2g} m or less')
+        if self.half < self.chalf:
+            raise ValueError('The canal must be at least as wide as the chamber')
+        if min(k['levels']) - k['floor'] < 4 * size:
+            raise ValueError('The water must be at least four particles deep')
+        if k['top'] <= max(k['levels']):
+            raise ValueError('Walls and gates must stand above the water')
+        self.nx, self.ny = round(2 * self.end / size), round(self.half / size); self.x = -self.end + (np.arange(self.nx) + .5) * size; self.y = (np.arange(self.ny) + .5) * size; X, Y = np.meshgrid(self.x, self.y, indexing='ij'); self.wet = Y < np.where(abs(X) < self.xl, self.chalf, self.half); self.X, self.Y = X, Y
 
 
 def first_bed(case, g):
@@ -91,10 +97,20 @@ def timetable(case):
     c = case['cycle']; a = c['start']; b = a + c['open']; d = b + c['stand']; e = d + c['close']; f = e + c['open']; h = f + c['stand']; end = h + c['close']; return dict(ahead=[(0, 0), (a, 0), (b, 1), (d, 1), (e, 0)], astern=[(0, 0), (e, 0), (f, 1), (h, 1), (end, 0)], hold=[(d, c['wait']), (h, c['wait'])], end=end)
 
 
+def sound(case):
+    """Speed of sound used in the water: ten times the fastest flow, which keeps its volume within about 1%."""
+    v = case['lock']['levels']; return max(30., 10 * max((2 * 9.81 * max(max(v) - min(v), .1)) ** .5, 2.))
+
+
+def effort(case, g):
+    """Particles, steps and rough hours for one lockage on this computer."""
+    k = case['lock']; x = g.X[g.wet]; deep = np.where(x < g.gate, min(k['levels']), max(k['levels'])) - k['floor']; grains = float(deep.sum() / g.dx); steps = timetable(case)['end'] * (sound(case) + 2.5) / (.6 * 1.3 * g.dx); return dict(particles=grains, steps=steps, hours=grains * steps / (8.5e5 * (os.cpu_count() or 1)) / 3600)
+
+
 def settings(case, g, end=None, frame=1.):
-    k, s, t = case['lock'], case['sediment'], timetable(case); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p); drop = max(k['levels']) - min(k['levels']); fast = max((2 * 9.81 * max(drop, .1)) ** .5, 2.);
-    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=max(30., 10 * fast), cfl=.6, end=end or t['end'], frame=frame, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
-                level=' '.join(map(str, k['levels'])), conc=f"{s['mud'][0]} {s['sand'][0]} {s['mud'][0]} {s['sand'][0]} {s['mud'][1]} {s['sand'][1]}", ws=f"{s['mud_settling']} {settling_of(s['sand_size'])}", gate0=f"{-k['length'] / 2} {KINDS[case['gate']]}", gate1=f"{k['length'] / 2} {KINDS[case['gate']]}", opening0=flat(t['astern']), opening1=flat(t['ahead']), hold=flat(t['hold']) if case['cycle']['wait'] else '')
+    k, s, t = case['lock'], case['sediment'], timetable(case); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p);
+    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=sound(case), cfl=.6, end=end or t['end'], frame=frame, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
+                level=' '.join(map(str, k['levels'])), conc=f"{s['mud'][0]} {s['sand'][0]} {s['mud'][0]} {s['sand'][0]} {s['mud'][1]} {s['sand'][1]}", ws=f"{s['mud_settling']} {settling_of(s['sand_size'])}", gate0=f"{-g.gate} {KINDS[case['gate']]}", gate1=f"{g.gate} {KINDS[case['gate']]}", opening0=flat(t['astern']), opening1=flat(t['ahead']), hold=flat(t['hold']) if case['cycle']['wait'] else '')
     return ''.join(f'{a} {b}\n' for a, b in rows.items())
 
 
@@ -103,8 +119,8 @@ def step_on(case, before, after, times, most=.25):
     change = [(a - b) * times for a, b in zip(after[1:], before[1:])]; dens = np.array([case['sediment']['mud_density'], case['sediment']['sand_density']]); worst = float(np.percentile(np.abs(sum(c / dens for c in change).sum(-1)), 99.8)); used = times * min(1., most / max(worst, 1e-9)); fresh, native = (after[k + 1] + change[k] * used / times for k in (0, 1)); short = np.minimum(fresh, 0); return (after[0], np.maximum(fresh, 0), np.maximum(native + short, 0)), used
 
 
-def run(path, folder, size=1 / 3, frame=1., threads=0, resume=False):
-    case = load(path); g = Grid(case, size); folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); (folder / 'case.json').write_text(json.dumps(dict(case, size=g.dx), indent=1)); exe = program(); bed = first_bed(case, g); (folder / 'settings.txt').write_text(settings(case, g, frame=frame) + (f'threads {threads}\n' if threads else '')); done, rows = 0., []
+def run(path, folder, size=None, frame=1., threads=0, resume=False):
+    case = load(path); size = size or case['size']; g = Grid(case, size); folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); (folder / 'case.json').write_text(json.dumps(dict(case, size=g.dx), indent=1)); exe = program(); bed = first_bed(case, g); (folder / 'settings.txt').write_text(settings(case, g, frame=frame) + (f'threads {threads}\n' if threads else '')); done, rows = 0., []
     for k, times in enumerate(case['stages']):
         if not (resume and (folder / f'stage{k}.npz').exists() and np.allclose(np.fromfile(folder / f'stage{k}.start'), np.concatenate([np.ravel(b) for b in bed]))):
             write_bed(folder / f'stage{k}.start', bed); subprocess.run([str(exe), str(folder / 'settings.txt'), str(folder / f'stage{k}.start'), str(folder / f'stage{k}')], check=True)
@@ -115,7 +131,7 @@ def run(path, folder, size=1 / 3, frame=1., threads=0, resume=False):
 
 def summary(case, g, dz):
     """Bed change of one lockage, whole lock (both halves), volumes in m3 and depths in mm."""
-    cell = 2 * g.dx ** 2; inside = g.wet & (abs(g.X) < case['lock']['length'] / 2 - 1); near = g.wet & (abs(g.X) >= g.xl) & (abs(g.X) < g.end - 5); vol = lambda q, sign: float(np.clip(sign * dz[q], 0, None).sum() * cell); ahead, astern = near & (g.X > 0), near & (g.X < 0)
+    cell = 2 * g.dx ** 2; inside = g.wet & (abs(g.X) < g.gate - 1); near = g.wet & (abs(g.X) >= g.xl) & (abs(g.X) < g.end - 5); vol = lambda q, sign: float(np.clip(sign * dz[q], 0, None).sum() * cell); ahead, astern = near & (g.X > 0), near & (g.X < 0)
     return dict(chamber_mm=float(dz[inside].mean() * 1000), chamber_m3=float(dz[inside].sum() * cell), scour_ahead_m3=vol(ahead, -1), scour_astern_m3=vol(astern, -1), shoal_ahead_m3=vol(ahead, 1), shoal_astern_m3=vol(astern, 1), deepest_mm=float(-dz[near].min() * 1000), highest_mm=float(dz[near].max() * 1000), deepest_x=float(g.X[near][dz[near].argmin()]))
 
 
@@ -144,15 +160,38 @@ def _walls(ax, case, g, gates=None, plan=True):
     if plan:
         for sign in (1, -1):
             ax.add_patch(Rectangle((-g.xl, g.chalf if sign > 0 else -g.half), 2 * g.xl, g.half - g.chalf, color=grey, lw=0))
-        for x, o in zip((-k['length'] / 2, k['length'] / 2), gates if gates is not None else (0, 0)):
+        for x, o in zip((-g.gate, g.gate), gates if gates is not None else (0, 0)):
             for sign in (1, -1):
                 far = o * g.chalf if case['gate'] == 'sector' else 0.
                 if far < g.chalf - .01:
                     ax.plot([x, x], [sign * far, sign * g.chalf], color=red, lw=4, solid_capstyle='butt')
     else:
-        for x, o in zip((-k['length'] / 2, k['length'] / 2), gates if gates is not None else (0, 0)):
+        for x, o in zip((-g.gate, g.gate), gates if gates is not None else (0, 0)):
             if o < .02 or case['gate'] != 'sector':
                 rise = o * (k['top'] - k['floor']) if case['gate'] == 'lift' else 0; ax.plot([x, x], [k['floor'] + rise, k['top'] + rise], color=red, lw=5, solid_capstyle='butt')
+
+
+def sketch(case, g, figure):
+    """The lock from above and along the middle, and when the gates move."""
+    from matplotlib.patches import Rectangle
+    k, t, s = case['lock'], timetable(case), case['sediment']; plan, cut, when = figure.subplots(3, 1, height_ratios=[1.3, 1, .9]); blue, firm = '#a9cbe6', '#cbb68f'
+    plan.add_patch(Rectangle((-g.end, -g.half), 2 * g.end, 2 * g.half, color=blue, lw=0)); far = g.xl + s['apron']
+    for x in (-g.xl - s['apron'], g.xl):
+        plan.add_patch(Rectangle((x, -g.half), s['apron'], 2 * g.half, facecolor='none', edgecolor='#777', hatch='..', lw=0))
+    _walls(plan, case, g); plan.set(xlim=(-g.end, g.end), ylim=(-g.half, g.half), aspect='equal', ylabel='m', title='From above. Dots mark the hard floor outside the lock'); low, high = min(k['levels']), max(k['levels'])
+    cut.fill_between([-g.end, g.gate], k['floor'], low, color=blue, lw=0); cut.fill_between([g.gate, g.end], k['floor'], high, color=blue, lw=0); cut.fill_between([-g.end, g.end], k['floor'] - max(s['loose'], .5), k['floor'], color=firm, lw=0); cut.fill_between([-far, far], k['floor'] - max(s['loose'], .5), k['floor'], color='#8d8a83', lw=0); _walls(cut, case, g, plan=False); cut.set(xlim=(-g.end, g.end), xlabel='m along the lock', ylabel='height, m', title='Along the middle at the start (stretched upright)')
+    for name, rows, c in (('higher gate', t['ahead'], '#5b8f6a'), ('lower gate', t['astern'], '#1f5fa8')):
+        when.plot([a for a, _ in rows] + [t['end']], [100 * b for _, b in rows] + [100 * rows[-1][1]], color=c, label=name)
+    [when.axvline(a, color='#d9691e', ls=':', lw=1.2) for a, w in t['hold'] if w]; when.set(xlabel='seconds of moving water; dotted lines are the waits', ylabel='open, %', title='Gate timetable', ylim=(-4, 108)); when.legend(frameon=False, fontsize=8, loc='upper center', ncol=2)
+
+
+def words(folder, stage=None):
+    """The result in a few plain sentences."""
+    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); rows = json.loads((folder / 'results.json').read_text()); k = len(rows) - 1 if stage is None else stage; r = rows[k]; g = Grid(case, case['size']); d = np.load(folder / f'stage{k}.npz'); inner = g.wet & (abs(g.X) < g.gate - 1); near = g.wet & (abs(g.X) < g.end - 5); one, total = d['one'] * 1000, d['total'] * 100; clear = 2 * g.dx ** 2 * float((one[near] < -.01).sum()); days = r['lockages'] / case['lockages_per_day']
+    text = f"One lockage: the chamber gains {r['chamber_mm']:.2f} mm on average. The jets wear {clear:.0f} m² of bed, up to {max(-one[near].min(), 0):.2f} mm. Peak flow {r['peak_flow']:.0f} m³/s."
+    if r['lockages'] > 1.5:
+        text += f" After {r['lockages']:,.0f} lockages ({days:.0f} days): the chamber is {total[inner].mean():.1f} cm shallower on average and {total[inner].max():.0f} cm at most; the deepest scour is {max(-total[near].min(), 0):.0f} cm."
+    return text + f" Mud not accounted for: {abs(r['mud_error']):.1%} of what moved."
 
 
 def draw(folder, figure, stage=None):
@@ -196,9 +235,9 @@ def movie(folder, output, stage=0, fps=12, until=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest='action', required=True)
-    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, default=1 / 3, help='particle spacing, m'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q.add_argument('--resume', action='store_true', help='keep the stages already finished in the folder'); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0); a = p.parse_args()
+    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, help='particle spacing, m; default is the case\'s own, or 0.3333'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q.add_argument('--resume', action='store_true', help='keep the stages already finished in the folder'); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0); a = p.parse_args()
     if a.action == 'run':
-        size = 1 / 3 if abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads, a.resume)
+        size = 1 / 3 if a.size and abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads, a.resume)
     elif a.action == 'draw':
         from matplotlib.figure import Figure
         f = Figure(figsize=(11, 9), layout='constrained'); draw(a.folder, f); f.savefig(a.figure, dpi=130)

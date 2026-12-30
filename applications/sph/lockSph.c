@@ -161,7 +161,7 @@ static void density(double dt) {
         EACH(na, A) { NEAR(w); const V8 vol = AT8(w[7] + j), dj = AT8(w[6] + j), vf = vol * F; sum += vol * dj * t3 * t * (5.f - 4.f * t); r += vf * ((ui - AT8(w[3] + j)) * rx + (vi - AT8(w[4] + j)) * ry + (wi - AT8(w[5] + j)) * rz); dif -= vf * ((dj - di) - hy * rz);
             const V8 d1 = AT8(w[9] + j), d2 = AT8(w[10] + j), kd = vf * (ki + AT8(w[8] + j)) * r2 / (r2 + eta), fall = 2.f * vf * rz; const I8 above = rz > 0;                          /* fall < 0 for a higher grain i; 2q + 1 = 5 - 4t */
             e1 += kd * (c1 - d1) + fall * w1 * PICK(above, C1, d1); e2 += kd * (c2 - d2) + fall * w2 * PICK(above, C2, d2); }
-        EACH(nz, B) { NEAR(g); side += t3 * t * (5.f - 4.f * t); r += F * ((ui - AT8(g[3] + j)) * rx + vi * ry + wi * rz); }
+        EACH(nz, B) { NEAR(g); side += t3 * t * (5.f - 4.f * t); r += F * ((ui - AT8(g[3] + j)) * rx + vi * ry + wi * rz) * wv; }
         dd[i] = di * total(r) + dc * total(dif); full[i] = (total(sum) + total(side) * wv * di) * w0; q1[i] = total(e1); q2[i] = total(e2);
     } }
 }
@@ -276,7 +276,7 @@ int main(int argc, char **argv) {
         for (int g = 0; g < NG; g++) gateo[g] = table(op[g], nop[g], t);
         if (moved > .5 * skin) { walls(); bin(n, f, FIELDS, g_, start); for (int k = 0; k < FIELDS; k++) { R *q = f[k]; f[k] = g_[k]; g_[k] = q; } if (lists()) { fprintf(stderr, "water bunched up at t = %g s\n", t); return 1; } moved = 0; sorts++; }
         #pragma omp parallel for
-        for (int i = 0; i < n; i++) { f[P][i] = fmaxf(cs2 * (f[D][i] - RHO), 0.f);                    /* water does not pull */
+        for (int i = 0; i < n; i++) { f[P][i] = cs2 * (f[D][i] - RHO);
              room[i] = f[M][i] / f[D][i]; mu[i] = RHO * (S.alpha * S.c0 * h / 10 + f[NUT][i]); }
         forces(); umax = 0; double z0 = S.ks / 30, damp = t < S.ramp ? exp(-dt * 2 * (1 - t / S.ramp)) : 1;
         #pragma omp parallel for reduction(max:umax)
@@ -289,7 +289,7 @@ int main(int argc, char **argv) {
         long bad = 0;
         #pragma omp parallel for reduction(+:bad)
         for (int i = 0; i < n; i++) { double x0 = f[X][i], tight = full[i] / 1.03 - f[D][i]; if (tight > 0) dd[i] += tight * 20;          /* packed closer than its density says: push back */
-            f[D][i] = fmin(fmax(f[D][i] + dd[i] * dt, 0.99 * RHO), 1.2 * RHO); f[X][i] += f[U][i] * dt; f[Y][i] += f[V][i] * dt; f[Z][i] += f[W][i] * dt; R a = f[MUD][i] + q1[i] * dt * f[VOL][i], e = f[SAND][i] + q2[i] * dt * f[VOL][i]; f[MUD][i] = a; f[SAND][i] = e; int c = bedat(f[X][i], f[Y][i]); double under = zb[c] - f[Z][i]; if (under > 0) { f[Z][i] = zb[c] + .2 * S.dp; f[W][i] = 0; } bad += back(i, x0); }
+            f[D][i] = fmin(fmax(f[D][i] + dd[i] * dt, 0.9 * RHO), 1.2 * RHO); f[X][i] += f[U][i] * dt; f[Y][i] += f[V][i] * dt; f[Z][i] += f[W][i] * dt; R a = f[MUD][i] + q1[i] * dt * f[VOL][i], e = f[SAND][i] + q2[i] * dt * f[VOL][i]; f[MUD][i] = a; f[SAND][i] = e; int c = bedat(f[X][i], f[Y][i]); double under = zb[c] - f[Z][i]; if (under > 0) { f[Z][i] = zb[c] + .2 * S.dp; f[W][i] = 0; } bad += back(i, x0); }
         caught += bad;
         if (step % 5 == 0) { bedstep(5 * dt, t); }
         /* the ends move so that each approach acts as an endless canal at its own level */

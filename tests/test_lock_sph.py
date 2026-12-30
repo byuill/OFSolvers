@@ -52,8 +52,9 @@ def test_cases_load_and_grids_fit():
         c = L.load(f); g = L.Grid(c, 1 / 3); assert g.wet.any() and 'gate1 20.0 ' in L.settings(c, g)
     with pytest.raises(ValueError):
         L.load({'lock': {'widht': 3}})
+    g = L.Grid(L.load({}), .3); assert g.chalf == pytest.approx(5.1) and g.gate == pytest.approx(20.1) and g.nx * .3 == pytest.approx(2 * g.end)     # lengths go to whole particles
     with pytest.raises(ValueError):
-        L.Grid(L.load({}), .3)
+        L.Grid(L.load({'lock': {'width': 3.}}), .5)
 
 
 def test_repeating_lockages_never_digs_below_the_hard_floor():
