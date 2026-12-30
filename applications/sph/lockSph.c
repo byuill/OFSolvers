@@ -138,7 +138,7 @@ static inline void fetch(const R *from, const int *A, R *to, R spare) { int m = 
 static float *top_;
 static void surface(void) {
     int N = bx * by; static double *a; if (!a) { a = malloc(N * 8); top_ = malloc(N * 4); } memset(a, 0, N * 8);
-    for (int i = 0; i < n; i++) if (f[Z][i] < S.top + .5) a[bedat(f[X][i], f[Y][i])] += f[M][i] / RHO;
+    for (int i = 0; i < n; i++) if (f[Z][i] < S.top + .5) a[bedat(f[X][i], f[Y][i])] += f[M][i] / fmaxf(f[D][i], RHO);
     #pragma omp parallel for
     for (int c = 0; c < N; c++) { int i0 = c / by, j0 = c % by; double s = 0, x0 = S.xa + (i0 + .5) * S.dp; int m = 0;
         for (int i = i0 - 1; i <= i0 + 1; i++) for (int j = j0 - 1; j <= j0 + 1; j++) { if (i < 0 || i >= bx || j < 0 || j >= by) continue; int d = i * by + j; double x = S.xa + (i + .5) * S.dp; if (!wetbed[d] || (x - gx[0]) * (x0 - gx[0]) < 0 || (x - gx[1]) * (x0 - gx[1]) < 0) continue; s += zb[d] + a[d] / (S.dp * S.dp); m++; }
@@ -244,7 +244,7 @@ static double level_near(double x0, double x1) {                               /
     double vol = 0, ground = 0, area = 0; int m = lround((x1 - x0) / S.dp); double w = (x1 - x0) / m;                /* the ends move, so go by place, not by map cell */
     for (int i = 0; i < m; i++) for (int j = 0; j < by; j++) { double x = x0 + (i + .5) * w, y = (j + .5) * S.dp; if (inside(x, y)) { ground += zb[bedat(x, y)] * w * S.dp; area += w * S.dp; } }
     #pragma omp parallel for reduction(+:vol)
-    for (int i = 0; i < n; i++) { double in = fmin(x1 - f[X][i], f[X][i] - x0) / S.dp + .5; if (in > 0 && f[Z][i] < S.top + .5) vol += f[M][i] / RHO * fmin(in, 1); }       /* by mass, since stretched water is not more water; a grain is one spacing wide, so it can lie partly in the strip */
+    for (int i = 0; i < n; i++) { double in = fmin(x1 - f[X][i], f[X][i] - x0) / S.dp + .5; if (in > 0 && f[Z][i] < S.top + .5) vol += f[M][i] / fmaxf(f[D][i], RHO) * fmin(in, 1); }       /* stretched water is not more water; a grain is one spacing wide, so it can lie partly in the strip */
     return area > 0 ? (ground + vol) / area : 0;
 }
 

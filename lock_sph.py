@@ -212,7 +212,7 @@ def draw(folder, figure, stage=None):
 
 
 def compare(folder, other, figure, times=(12, 18, 24)):
-    """The filling of this lock beside an OpenFOAM run of the same one (vessel_case.py, tutorials/lockSph/openfoam-check.json)."""
+    """The filling of this lock beside an OpenFOAM run of the same one (vessel_case.py, tutorials/vesselWake/lock-sph-check.json)."""
     import pyvista as pv
     folder, passage = Path(folder), Path(other) / 'passage'; log = np.loadtxt(folder / 'stage0.log'); of = np.loadtxt(next(passage.glob('postProcessing/lock/*/lock.dat')), ndmin=2); (passage / 'a.foam').touch()
     r = pv.OpenFOAMReader(str(passage / 'a.foam')); r.cell_to_point_creation = False; end = of[-1, 0]; ax = figure.subplots(2, 3); log = log[log[:, 0] <= end]; blue, orange = '#257de0', '#f47230'; x = np.arange(-19., 20., 2.); out = []; moments = [(t, w) for t, _, _, w in frames(folder) if t <= end]
