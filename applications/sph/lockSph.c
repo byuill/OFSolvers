@@ -243,7 +243,7 @@ static double level_near(double x0, double x1) {                               /
     double vol = 0, ground = 0, area = 0; int m = lround((x1 - x0) / S.dp); double w = (x1 - x0) / m;                /* the ends move, so go by place, not by map cell */
     for (int i = 0; i < m; i++) for (int j = 0; j < by; j++) { double x = x0 + (i + .5) * w, y = (j + .5) * S.dp; if (inside(x, y)) { ground += zb[bedat(x, y)] * w * S.dp; area += w * S.dp; } }
     #pragma omp parallel for reduction(+:vol)
-    for (int i = 0; i < n; i++) if (f[X][i] > x0 && f[X][i] < x1) vol += f[M][i] / f[D][i];
+    for (int i = 0; i < n; i++) { double in = fmin(x1 > S.xb + wallpos[1] - 1e-6 ? 1e3 : x1 - f[X][i], x0 < S.xa + wallpos[0] + 1e-6 ? 1e3 : f[X][i] - x0) / S.dp + .5; if (in > 0) vol += f[M][i] / f[D][i] * fmin(in, 1); }       /* a grain is one spacing wide, so it can lie partly in the strip */
     return area > 0 ? (ground + vol) / area : 0;
 }
 
