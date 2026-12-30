@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Shoaling and scour from working lock gates, by SPH (moving water particles). No vessel, salt or banks.
+
+    python lock_sph.py run CASE FOLDER [--size 0.3333]     one lockage, or a chain of them if the case has "stages"
+    python lock_sph.py draw FOLDER FIGURE
+    python lock_sph.py movie FOLDER OUTPUT.mp4
+
+x runs along the lock from its centre, z is height above still water, and half the lock is solved because the leaves mirror each other.
+The solver is applications/sph/lockSph.c; it is compiled the first time (needs gcc).
+"""
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+SOURCE = HERE / 'applications/sph/lockSph.c'
+KINDS = {'sector': 0, 'lift': 1}
+LOCK = dict(length=40., width=10., floor=-4., top=1.5, wall=1., approach=24., canal=20., levels=[0., 0., .5])
+CYCLE = dict(start=4., open=45., stand=5., close=20., wait=600.)
+SEDIMENT = dict(mud=[.2, .2], sand=[0., 0.], mud_settling=5e-4, sand_size=1.5e-4, apron=5., loose=2., soft=.05, mud_share=.7, mud_density=500., sand_density=1600., settle_below=.1, fresh_moves=.15, native_moves=.6, fresh_rate=5e-4, native_rate=1e-4, grain_roughness=.001)
+NEEDS = dict(lock=LOCK, cycle=CYCLE, sediment=SEDIMENT)
+
+
+def load(path):
+    case = json.loads(Path(path).read_text()) if not isinstance(path, dict) else dict(path); out = {}
+    for part, defaults in NEEDS.items():
+        given = case.get(part, {}); odd = set(given) - set(defaults)
+        if odd:
+            raise ValueError(f'Unknown {part} setting: {", ".join(sorted(odd))}')
+        out[part] = {**defaults, **given}
+    odd = set(case) - set(NEEDS) - {'name', 'gate', 'stages', 'lockages_per_day', 'about'}
+    if odd:
+        raise ValueError('Unknown setting: ' + ', '.join(sorted(odd)))
+    out.update(name=case.get('name', 'lock'), gate=case.get('gate', 'sector'), stages=case.get('stages', [1]), lockages_per_day=case.get('lockages_per_day', 15))
+    if out['gate'] not in KINDS:
+        raise ValueError('gate must be one of ' + ', '.join(KINDS))
+    return out
+
+
+def settling_of(d):
+    """Ferguson and Church (2004), quartz in water."""
+    return 1.65 * 9.81 * d * d / (18e-6 + (.75 * .4 * 1.65 * 9.81 * d ** 3) ** .5)
+
+
+def program():
+    """Compile the solver once for this machine and source."""
+    tag = hashlib.sha1(SOURCE.read_bytes() + os.uname().nodename.encode()).hexdigest()[:12]; exe = Path(tempfile.gettempdir()) / f'lockSph-{os.getuid()}-{tag}'
+    if not exe.exists():
+        part = exe.with_suffix(f'.{os.getpid()}'); subprocess.run([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-mprefer-vector-width=256', '-ffast-math', '-mrecip', '-fopenmp', '-o', str(part), str(SOURCE), '-lm'], check=True); part.replace(exe)
+    return exe
+
+
+class Grid:
+    def __init__(self, case, size):
+        k = case['lock']; self.dx = size; self.xl = k['length'] / 2 + k['wall']; self.end = self.xl + k['approach']; self.half, self.chalf = k['canal'] / 2, k['width'] / 2
+        for name, v in (('half the canal', self.half), ('half the chamber', self.chalf), ('the distance to the ends', self.end), ('half the chamber length', k['length'] / 2)):
+            if abs(v / size - round(v / size)) > .01:
+                raise ValueError(f'{name} ({v:g} m) must be a whole number of particles of {size:g} m')
+        self.size = size = self.end / round(self.end / size); self.dx = size; self.nx, self.ny = round(2 * self.end / size), round(self.half / size); self.x = -self.end + (np.arange(self.nx) + .5) * size; self.y = (np.arange(self.ny) + .5) * size; X, Y = np.meshgrid(self.x, self.y, indexing='ij'); self.wet = Y < np.where(abs(X) < self.xl, self.chalf, self.half); self.X, self.Y = X, Y
+
+
+def first_bed(case, g):
+    """Hard floor, nothing fresh on it, and loose ground outside the aprons."""
+    k, s = case['lock'], case['sediment']; loose = np.abs(g.X) > g.xl + s['apron']; base = np.where(loose, k['floor'] - s['loose'], k['floor']); total = s['loose'] / (s['mud_share'] / s['mud_density'] + (1 - s['mud_share']) / s['sand_density']); native = np.where(loose, total, 0.)[..., None] * np.array([s['mud_share'], 1 - s['mud_share']]); fresh = np.zeros(g.X.shape + (2,)); fresh[..., 0] = s['soft'] * s['mud_density']; return base, fresh, native
+
+
+def height(case, bed):
+    s = case['sediment']; return bed[0] + ((bed[1] + bed[2]) / np.array([s['mud_density'], s['sand_density']])).sum(-1)
+
+
+def write_bed(path, bed):
+    with open(path, 'wb') as f:
+        for a in bed:
+            np.asarray(a, float).tofile(f)
+
+
+def read_bed(path, g):
+    a = np.fromfile(path); n = g.nx * g.ny; return a[:n].reshape(g.nx, g.ny), a[n:3 * n].reshape(g.nx, g.ny, 2), a[3 * n:].reshape(g.nx, g.ny, 2)
+
+
+def timetable(case):
+    """Gate moves for one lockage: fill from ahead, stand, shut, empty astern, stand, shut. Each stand can hide a long wait."""
+    c = case['cycle']; a = c['start']; b = a + c['open']; d = b + c['stand']; e = d + c['close']; f = e + c['open']; h = f + c['stand']; end = h + c['close']; return dict(ahead=[(0, 0), (a, 0), (b, 1), (d, 1), (e, 0)], astern=[(0, 0), (e, 0), (f, 1), (h, 1), (end, 0)], hold=[(d, c['wait']), (h, c['wait'])], end=end)
+
+
+def settings(case, g, end=None, frame=1.):
+    k, s, t = case['lock'], case['sediment'], timetable(case); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p); drop = max(k['levels']) - min(k['levels']); fast = max((2 * 9.81 * max(drop, .1)) ** .5, 2.); thick = max(1., 4 * g.dx); thick = 2 * np.ceil(thick / 2 / g.dx - 1e-6) * g.dx
+    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=max(30., 10 * fast), cfl=.6, end=end or t['end'], frame=frame, thick=thick, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
+                level=' '.join(map(str, k['levels'])), conc=f"{s['mud'][0]} {s['sand'][0]} {s['mud'][0]} {s['sand'][0]} {s['mud'][1]} {s['sand'][1]}", ws=f"{s['mud_settling']} {settling_of(s['sand_size'])}", gate0=f"{-k['length'] / 2} {KINDS[case['gate']]}", gate1=f"{k['length'] / 2} {KINDS[case['gate']]}", opening0=flat(t['astern']), opening1=flat(t['ahead']), hold=flat(t['hold']) if case['cycle']['wait'] else '')
+    return ''.join(f'{a} {b}\n' for a, b in rows.items())
+
+
+def step_on(case, before, after, times, most=.25):
+    """Bed after `times` more lockages like the last one. Stops short where a spot would run out of ground, or change by more than `most` m."""
+    change = [(a - b) * times for a, b in zip(after[1:], before[1:])]; dens = np.array([case['sediment']['mud_density'], case['sediment']['sand_density']]); worst = float(np.percentile(np.abs(sum(c / dens for c in change).sum(-1)), 99.8)); used = times * min(1., most / max(worst, 1e-9)); fresh, native = (after[k + 1] + change[k] * used / times for k in (0, 1)); short = np.minimum(fresh, 0); return (after[0], np.maximum(fresh, 0), np.maximum(native + short, 0)), used
+
+
+def run(path, folder, size=1 / 3, frame=1., threads=0):
+    case = load(path); g = Grid(case, size); folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); (folder / 'case.json').write_text(json.dumps(dict(case, size=g.dx), indent=1)); exe = program(); bed = first_bed(case, g); (folder / 'settings.txt').write_text(settings(case, g, frame=frame) + (f'threads {threads}\n' if threads else '')); done, rows = 0., []
+    for k, times in enumerate(case['stages']):
+        write_bed(folder / f'stage{k}.start', bed); subprocess.run([str(exe), str(folder / 'settings.txt'), str(folder / f'stage{k}.start'), str(folder / f'stage{k}')], check=True); after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]
+        print(f"After {done:.0f} lockages: this one left {r['chamber_mm']:.3f} mm in the chamber and took up to {r['deepest_mm']:.2f} mm from the bed outside", flush=True)
+    return rows
+
+
+def summary(case, g, dz):
+    """Bed change of one lockage, whole lock (both halves), volumes in m3 and depths in mm."""
+    cell = 2 * g.dx ** 2; inside = g.wet & (abs(g.X) < case['lock']['length'] / 2 - 1); near = g.wet & (abs(g.X) >= g.xl) & (abs(g.X) < g.end - 5); vol = lambda q, sign: float(np.clip(sign * dz[q], 0, None).sum() * cell); ahead, astern = near & (g.X > 0), near & (g.X < 0)
+    return dict(chamber_mm=float(dz[inside].mean() * 1000), chamber_m3=float(dz[inside].sum() * cell), scour_ahead_m3=vol(ahead, -1), scour_astern_m3=vol(astern, -1), shoal_ahead_m3=vol(ahead, 1), shoal_astern_m3=vol(astern, 1), deepest_mm=float(-dz[near].min() * 1000), highest_mm=float(dz[near].max() * 1000), deepest_x=float(g.X[near][dz[near].argmin()]))
+
+
+def balance(log):
+    d = np.loadtxt(log); mud = d[:, 8] - d[:, 10] + d[:, 12]; sand = d[:, 9] - d[:, 11] + d[:, 13]; moved = max(d[-1, 10] + d[-1, 12], 1e-9); return dict(peak_flow=float(np.abs(d[:, 6:8]).max()), fastest=float(d[8:, 14].max()), mud_error=float((mud[-1] - mud[0]) / moved), sand_error_kg=float(sand[-1] - sand[0]))
+
+
+def frames(folder, stage=0):
+    """Yield every saved moment: time, gates (astern, ahead), map layers [x, y, 8] and water near the centreline [n, 5]."""
+    with open(Path(folder) / f'stage{stage}.frames', 'rb') as f:
+        nx, ny, _, _ = np.fromfile(f, 'i4', 4)
+        while True:
+            head = np.fromfile(f, 'f4', 8)
+            if len(head) < 8:
+                return
+            layers = np.fromfile(f, 'f4', nx * ny * 8).reshape(nx, ny, 8); k = int(head[3]); yield float(head[0]), head[1:3].copy(), layers, np.fromfile(f, 'f4', k * 5).reshape(k, 5)
+
+
+def mirror(a):
+    return np.concatenate([a[:, ::-1], a], 1)
+
+
+def _walls(ax, case, g, gates=None, plan=True):
+    from matplotlib.patches import Rectangle
+    k = case['lock']; grey, red = '#8d8a83', '#c0392b'
+    if plan:
+        for sign in (1, -1):
+            ax.add_patch(Rectangle((-g.xl, g.chalf if sign > 0 else -g.half), 2 * g.xl, g.half - g.chalf, color=grey, lw=0))
+        for x, o in zip((-k['length'] / 2, k['length'] / 2), gates if gates is not None else (0, 0)):
+            for sign in (1, -1):
+                far = o * g.chalf if case['gate'] == 'sector' else 0.
+                if far < g.chalf - .01:
+                    ax.plot([x, x], [sign * far, sign * g.chalf], color=red, lw=4, solid_capstyle='butt')
+    else:
+        for x, o in zip((-k['length'] / 2, k['length'] / 2), gates if gates is not None else (0, 0)):
+            if o < .02 or case['gate'] != 'sector':
+                rise = o * (k['top'] - k['floor']) if case['gate'] == 'lift' else 0; ax.plot([x, x], [k['floor'] + rise, k['top'] + rise], color=red, lw=5, solid_capstyle='butt')
+
+
+def draw(folder, figure, stage=None):
+    """Bed change of one lockage and of all of them, and what the water did."""
+    from matplotlib.colors import SymLogNorm
+    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); g = Grid(case, case['size']); rows = json.loads((folder / 'results.json').read_text()); stage = len(rows) - 1 if stage is None else stage; d = np.load(folder / f'stage{stage}.npz'); log = np.loadtxt(folder / f'stage{stage}.log'); y = np.r_[-g.y[::-1], g.y]; ax = figure.subplots(3, 1, height_ratios=[1.25, 1.25, 1])
+    for a, name, z, unit, lim in ((ax[0], f'One lockage (number {rows[stage]["lockages"] - 0:.0f})' if len(rows) > 1 else 'One lockage', d['one'] * 1000, 'mm', None), (ax[1], f'After {rows[stage]["lockages"]:.0f} lockages', d['total'] * 100, 'cm', None)):
+        z = np.where(g.wet, z, np.nan); lim = max(float(np.nanpercentile(abs(z), 99.5)), 1e-3); m = a.pcolormesh(g.x, y, mirror(z).T, cmap='BrBG_r', norm=SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10), shading='nearest', rasterized=True); figure.colorbar(m, ax=a, label=unit, pad=.01, format='%.3g'); _walls(a, case, g); a.set(aspect='equal', title=f'{name}: brown is shoaling, green is scour', ylabel='m', xlim=(5 - g.end, g.end - 5))
+    ax[1].set_xlabel('m along the lock'); a = ax[2]; t = log[:, 0]
+    for k, name, c in ((3, 'canal astern', '#9fb8cc'), (4, 'chamber', '#1f5fa8'), (5, 'canal ahead', '#5b8f6a')):
+        a.plot(t, log[:, k], label=name, color=c)
+    a.set(xlabel='seconds, waits left out', ylabel='water level, m'); a.legend(frameon=False, ncol=3, loc='upper right'); b = a.twinx(); b.plot(t, np.convolve(log[:, 7], np.ones(5) / 5, 'same'), color='#d9691e', lw=1); b.plot(t, np.convolve(log[:, 6], np.ones(5) / 5, 'same'), color='#d9691e', lw=1, ls='--'); b.set_ylabel('flow through a gate, m³/s', color='#d9691e'); a.set_title('Levels, and flow (solid: gate ahead, dashed: gate astern)')
+    figure.suptitle(case['name'])
+
+
+def movie(folder, output, stage=0, fps=12, until=None):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); g = Grid(case, case['size']); y = np.r_[-g.y[::-1], g.y]; k = case['lock']; t = timetable(case); hold = [a for a, w in t['hold'] if w]; f = Figure(figsize=(12.8, 7.2), dpi=100, layout='constrained'); canvas = FigureCanvasAgg(f); part = Path(output).with_suffix('.part.mp4'); ax = f.subplots(3, 1, height_ratios=[1.3, 1, 1.3]); bars = False; first = None; peak = max(float(np.hypot(l[..., 2], l[..., 3]).max()) for _, _, l, _ in frames(folder, stage)); ends = np.load(folder / f'stage{stage}.npz')['one'] * 1000; lim = max(float(np.percentile(abs(ends[g.wet]), 99.5)), 1e-3)
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize, SymLogNorm
+    top = max(case['sediment']['mud']) * 1.5 + 1e-6; norms = Normalize(0, .8 * peak), Normalize(0, top), SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10); maps = 'viridis', 'YlOrBr', 'BrBG_r'
+    pipe = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '1280x720', '-r', str(fps), '-i', '-', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', '24', str(part)], stdin=subprocess.PIPE)
+    for a, n, c, label in zip(ax, norms, maps, ('m/s', 'kg/m³', 'mm')):
+        f.colorbar(ScalarMappable(n, c), ax=a, label=label, pad=.01, format='%.2g')
+    for now, gates, layers, water in frames(folder, stage):
+        first = layers[..., 0] if first is None else first
+        if until and now > until:
+            break
+        for a in ax:
+            a.clear()
+        dry = layers[..., 7] < .5; speed = np.where(dry, np.nan, np.hypot(layers[..., 2], layers[..., 3])); ax[0].pcolormesh(g.x, y, mirror(speed).T, cmap=maps[0], norm=norms[0], shading='nearest'); q = max(round(1 / g.dx), 1); s = np.s_[q // 2::q, q // 2::q]; u, v = np.where(dry, np.nan, layers[..., 2]), np.where(dry, np.nan, layers[..., 3]); ax[0].quiver(g.X[s], g.Y[s], u[s], v[s], color='w', scale=45, width=.0012); ax[0].quiver(g.X[s], -g.Y[s], u[s], -v[s], color='w', scale=45, width=.0012)
+        order = np.argsort(water[:, 4]); ax[1].scatter(water[order, 0], water[order, 1], c=water[order, 4], s=(g.dx / .3333) ** 2 * 7, cmap=maps[1], norm=norms[1], lw=0); ax[1].fill_between(g.x, layers[:, 0, 0], k['floor'] - .8, color='#6f665a'); ax[2].pcolormesh(g.x, y, mirror(np.where(dry, np.nan, (layers[..., 0] - first) * 1000)).T, cmap=maps[2], norm=norms[2], shading='nearest')
+        _walls(ax[0], case, g, gates); _walls(ax[2], case, g, gates); _walls(ax[1], case, g, gates, plan=False); [a.set(aspect='equal', xlim=(-g.end, g.end), ylim=(-g.half, g.half), ylabel='m') for a in (ax[0], ax[2])]; ax[1].set(xlim=(-g.end, g.end), ylim=(k['floor'] - .8, k['top'] + .3), ylabel='height, m')
+        ax[0].set_title('Speed, from above'); ax[1].set_title('Mud and sand in the water along the middle (stretched upright)'); ax[2].set_title('Bed so far: brown is shoaling, green is scour'); ax[2].set_xlabel('m along the lock'); past = sum(now > a for a in hold); f.suptitle(f'{now:.0f} s' + (f' + {past * case["cycle"]["wait"] / 60:.0f} min of waiting' if past else '') + f'     gate astern {gates[0]:.0%} open, gate ahead {gates[1]:.0%} open'); canvas.draw(); pipe.stdin.write(bytes(canvas.buffer_rgba()))
+    pipe.stdin.close()
+    if pipe.wait():
+        raise RuntimeError('ffmpeg could not write the movie')
+    part.replace(output); print('Saved', output)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest='action', required=True)
+    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, default=1 / 3, help='particle spacing, m'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0); a = p.parse_args()
+    if a.action == 'run':
+        size = 1 / 3 if abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads)
+    elif a.action == 'draw':
+        from matplotlib.figure import Figure
+        f = Figure(figsize=(11, 9), layout='constrained'); draw(a.folder, f); f.savefig(a.figure, dpi=130)
+    else:
+        movie(a.folder, a.output, a.stage)
+
+
+if __name__ == '__main__':
+    main()

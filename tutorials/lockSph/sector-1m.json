@@ -1,0 +1,17 @@
+{
+ "name": "Sector gates, 1 m difference in level",
+ "about": "Test lock, not a real one. Mud in the canal, settling speeds and bed strength are typical values, not measured here. 5 cm of soft mud lies on the floor at the start.",
+ "gate": "sector",
+ "stages": [
+  1
+ ],
+ "lockages_per_day": 15,
+ "lock": {
+  "levels": [
+   0,
+   0,
+   1.0
+  ],
+  "top": 2.0
+ }
+}

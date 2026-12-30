@@ -1,0 +1,9 @@
+{
+ "name": "Lift gates",
+ "about": "Test lock, not a real one. Mud in the canal, settling speeds and bed strength are typical values, not measured here. 5 cm of soft mud lies on the floor at the start.",
+ "gate": "lift",
+ "stages": [
+  1
+ ],
+ "lockages_per_day": 15
+}
