@@ -18,6 +18,9 @@ generators. See the [riprap patch guide](docs/riprap-patch.md) and
 **Experimental:** 3-D vessel wakes, lock chambers with moving gates, tides, and the resulting erosion
 and shoaling, all set up in the desktop app. See the [vessel solver guide](docs/vessel-solver.md).
 
+**Experimental:** shoaling and scour from working lock gates alone, by moving water particles (SPH).
+See the [SPH lock guide](docs/lock-sph.md).
+
 **Experimental:** two-dimensional river flow and sand, with a first model of the
 [Bonnet Carré Spillway](docs/bonnet-carre.md), with a [3D close-up of the bank and weir](docs/bonnet-carre-3d.md).
 

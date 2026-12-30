@@ -3,6 +3,7 @@
 """Shoaling and scour from working lock gates, by SPH (moving water particles). No vessel, salt or banks.
 
     python lock_sph.py run CASE FOLDER [--size 0.3333]     one lockage, or a chain of them if the case has "stages"
+    python lock_sph.py run CASE FOLDER --resume            carry on with a chain that was stopped
     python lock_sph.py draw FOLDER FIGURE
     python lock_sph.py movie FOLDER OUTPUT.mp4
 
@@ -102,10 +103,12 @@ def step_on(case, before, after, times, most=.25):
     change = [(a - b) * times for a, b in zip(after[1:], before[1:])]; dens = np.array([case['sediment']['mud_density'], case['sediment']['sand_density']]); worst = float(np.percentile(np.abs(sum(c / dens for c in change).sum(-1)), 99.8)); used = times * min(1., most / max(worst, 1e-9)); fresh, native = (after[k + 1] + change[k] * used / times for k in (0, 1)); short = np.minimum(fresh, 0); return (after[0], np.maximum(fresh, 0), np.maximum(native + short, 0)), used
 
 
-def run(path, folder, size=1 / 3, frame=1., threads=0):
+def run(path, folder, size=1 / 3, frame=1., threads=0, resume=False):
     case = load(path); g = Grid(case, size); folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); (folder / 'case.json').write_text(json.dumps(dict(case, size=g.dx), indent=1)); exe = program(); bed = first_bed(case, g); (folder / 'settings.txt').write_text(settings(case, g, frame=frame) + (f'threads {threads}\n' if threads else '')); done, rows = 0., []
     for k, times in enumerate(case['stages']):
-        write_bed(folder / f'stage{k}.start', bed); subprocess.run([str(exe), str(folder / 'settings.txt'), str(folder / f'stage{k}.start'), str(folder / f'stage{k}')], check=True); after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]
+        if not (resume and (folder / f'stage{k}.npz').exists() and np.allclose(np.fromfile(folder / f'stage{k}.start'), np.concatenate([np.ravel(b) for b in bed]))):
+            write_bed(folder / f'stage{k}.start', bed); subprocess.run([str(exe), str(folder / 'settings.txt'), str(folder / f'stage{k}.start'), str(folder / f'stage{k}')], check=True)
+        after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]
         print(f"After {done:.0f} lockages: this one left {r['chamber_mm']:.3f} mm in the chamber and took up to {r['deepest_mm']:.2f} mm from the bed outside", flush=True)
     return rows
 
@@ -193,9 +196,9 @@ def movie(folder, output, stage=0, fps=12, until=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest='action', required=True)
-    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, default=1 / 3, help='particle spacing, m'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0); a = p.parse_args()
+    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, default=1 / 3, help='particle spacing, m'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q.add_argument('--resume', action='store_true', help='keep the stages already finished in the folder'); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0); a = p.parse_args()
     if a.action == 'run':
-        size = 1 / 3 if abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads)
+        size = 1 / 3 if abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads, a.resume)
     elif a.action == 'draw':
         from matplotlib.figure import Figure
         f = Figure(figsize=(11, 9), layout='constrained'); draw(a.folder, f); f.savefig(a.figure, dpi=130)

@@ -141,9 +141,10 @@ static void bedstep(double dt, double t) {
     for (int c = 0; c < N; c++) { gain[c][0] = gain[c][1] = 1e30; tau[c] = 0; if (!wetbed[c] || cnt[c] <= 0) { continue; }
         double u = su[c] / cnt[c], v = sv[c] / cnt[c]; ub[c] += w * (u - ub[c]); vb[c] += w * (v - vb[c]); double hgt = sz[c] / cnt[c], sp = hypot(ub[c], vb[c]), us = KAPPA * sp / log(fmax(hgt / z0, 3)); tau[c] = RHO * us * us; if (t < S.ramp) { gain[c][0] = cb[c][0]; gain[c][1] = cb[c][1]; continue; }
         double T = tau[c] / crit - 1, up[2] = {0, 0}, fall[2]; if (T > 0) up[1] = .00033 * 2650 * sqrt(dg) * pow(star, .3) * pow(T, 1.5) * dt;                  /* van Rijn 1984 */
-        double left = dt; if (tau[c] > S.tau_fresh && fresh[c][0] > 0) { double rate = S.m_fresh * (tau[c] / S.tau_fresh - 1), m = fmin(rate * dt, fresh[c][0]); up[0] = m; left = dt - m / rate; }
-        if (left > 1e-12 && tau[c] > S.tau_native && native[c][0] > 0 && fresh[c][0] - up[0] <= 1e-9) { double m = fmin(S.m_native * (tau[c] / S.tau_native - 1) * left, native[c][0]); up[0] += m; }
-        double sandfree = fresh[c][1] + (fresh[c][0] - up[0] < 5 ? native[c][1] : 0), surf = fresh[c][0] + fresh[c][1] > 1 ? fresh[c][1] / (fresh[c][0] + fresh[c][1]) : native[c][1] / fmax(native[c][0] + native[c][1], 1e-9); up[1] = fmin(up[1] * surf, sandfree);
+        double dug = 0, left = dt; int bound = native[c][0] > .1 * (native[c][0] + native[c][1]);      /* firm mud holds its sand: it comes out only as the mud does */
+        if (tau[c] > S.tau_fresh && fresh[c][0] > 0) { double rate = S.m_fresh * (tau[c] / S.tau_fresh - 1), m = fmin(rate * dt, fresh[c][0]); up[0] = m; left = dt - m / rate; }
+        if (left > 1e-12 && tau[c] > S.tau_native && native[c][0] > 0 && fresh[c][0] - up[0] <= 1e-9) { double m = fmin(S.m_native * (tau[c] / S.tau_native - 1) * left, native[c][0]); up[0] += m; dug = m; }
+        double sandfree = fresh[c][1] + (!bound && fresh[c][0] - up[0] < 5 ? native[c][1] : 0), surf = fresh[c][0] + fresh[c][1] > 1 ? fresh[c][1] / (fresh[c][0] + fresh[c][1]) : native[c][1] / fmax(native[c][0] + native[c][1], 1e-9); up[1] = fmin(up[1] * surf, sandfree) + (bound ? fmin(dug * native[c][1] / native[c][0], native[c][1]) : 0);
         double cap = .1 * 2650 * cnt[c]; for (int k = 0; k < 2; k++) { up[k] = fmin(up[k] * A, cap); fall[k] = cb[c][k] / cnt[c] * S.ws[k] * dt * A; if (k == 0) fall[k] *= fmax(1 - tau[c] / S.tau_dep, 0); fall[k] = fmin(fall[k], cb[c][k]);
             double net = (fall[k] - up[k]) / A; gain[c][k] = cb[c][k] + up[k] - fall[k]; er[k] += up[k]; se[k] += fall[k];
             fresh[c][k] += net; if (fresh[c][k] < 0) { native[c][k] += fresh[c][k]; fresh[c][k] = 0; } } }
@@ -154,7 +155,7 @@ static void bedstep(double dt, double t) {
     if (t >= S.ramp) {                                                                                                                                          /* sand rolling along the bed, Meyer-Peter and Muller, upwind */
         static double (*q)[2]; if (!q) q = malloc(N * 16); 
         #pragma omp parallel for
-        for (int c = 0; c < N; c++) { double th = tau[c] / (RHO * dg) - crit / (RHO * dg), have = fresh[c][1] + (fresh[c][0] < 5 ? native[c][1] : 0), sp = hypot(ub[c], vb[c]); q[c][0] = q[c][1] = 0; if (th <= 0 || sp < 1e-6 || have <= 0 || !wetbed[c]) continue;
+        for (int c = 0; c < N; c++) { double th = tau[c] / (RHO * dg) - crit / (RHO * dg), have = fresh[c][1] + (fresh[c][0] < 5 && native[c][0] <= .1 * (native[c][0] + native[c][1]) ? native[c][1] : 0), sp = hypot(ub[c], vb[c]); q[c][0] = q[c][1] = 0; if (th <= 0 || sp < 1e-6 || have <= 0 || !wetbed[c]) continue;
             double surf = fresh[c][0] + fresh[c][1] > 1 ? fresh[c][1] / (fresh[c][0] + fresh[c][1]) : native[c][1] / fmax(native[c][0] + native[c][1], 1e-9), qb = 8 * pow(th, 1.5) * sqrt(dg) * S.d50 * 2650 * surf; qb = fmin(qb, .2 * have * S.dp / dt); q[c][0] = qb * ub[c] / sp; q[c][1] = qb * vb[c] / sp; }
         for (int i = 0; i < bx; i++) for (int j = 0; j < by; j++) { int c = i * by + j; for (int k = 0; k < 2; k++) { int d = k ? c + 1 : c + by; if ((k ? j + 1 >= by : i + 1 >= bx) || !wetbed[c] || !wetbed[d]) continue; double s = (zb[d] - zb[c]) / S.dp, a = q[c][k], e = q[d][k], fl = (a > 0 ? a : 0) + (e < 0 ? e : 0); fl *= fl > 0 ? fmax(1 - 1.5 * s, 0) : fmax(1 + 1.5 * s, 0);
                 double m = fl * dt / S.dp; int from = m > 0 ? c : d, onto = m > 0 ? d : c; m = fabs(m); fresh[from][1] -= m; if (fresh[from][1] < 0) { native[from][1] += fresh[from][1]; fresh[from][1] = 0; } fresh[onto][1] += m; } } }

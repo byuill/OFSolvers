@@ -27,7 +27,7 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 | `sector-fast.json` | Opened in 15 s |
 | `lift-gates.json` | Gates that rise, so water leaves along the floor |
 | `sector-1m.json` | 1 m difference in level |
-| `sector-chain.json` | 1 m difference, about 1,000 lockages with a changing bed |
+| `sector-chain.json` | 1 m difference, 631 lockages with a changing bed |
 
 ## Results
 
@@ -46,7 +46,13 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 - **Level difference matters most.** Going from 0.5 m to 1 m lifts about nine times as much mud.
 - **Lift gates scour more widely** than sector gates at the same difference, because the water leaves along the floor.
 
-@CHAIN@
+**Many lockages.** `sector-chain.json` runs five lockages with a changing bed, each standing for a longer stretch, 631 in all. That is six weeks at 15 a day:
+
+- The chamber gains 14 cm on average, and up to 29 cm in ridges beside the jet, 13 m inside the upper gate.
+- The jets sweep their strip down to the hard floor within about 100 lockages and keep most of it clear.
+- Past the apron, the lower gate's jet takes the soft mud and about 2 to 3 cm of the firm ground.
+
+![Bed change after 631 lockages](images/lock-sph-chain.png)
 
 ## Checks
 
@@ -81,5 +87,5 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 - Gates are 1.3 to 2 m thick, more than real ones, and slide sideways instead of swinging. A closing gate pushes out more water than it should, which raises the end level by up to 0.1 m.
 - The two leaves mirror each other, so the jet cannot swing to one side.
 - During waits, leftover currents, density currents from muddy water and passing vessels are left out. These would stir up mud, so shoaling may be too high.
-- Settled mud does not harden with time.
+- Settled mud does not harden with time. Sand inside firm mud comes out only as the mud does.
 - In a chain, each run stands for many lockages, stretched in a straight line until the next run.
