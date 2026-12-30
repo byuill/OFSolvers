@@ -6,6 +6,7 @@
     python lock_sph.py run CASE FOLDER --resume            carry on with a chain that was stopped
     python lock_sph.py draw FOLDER FIGURE
     python lock_sph.py movie FOLDER OUTPUT.mp4
+    python lock_sph.py compare FOLDER OPENFOAM_FOLDER FIGURE   the first filling beside an OpenFOAM run of the same lock
 
 x runs along the lock from its centre, z is height above still water, and half the lock is solved because the leaves mirror each other.
 The solver is applications/sph/lockSph.c; it is compiled the first time (needs gcc).
@@ -195,16 +196,37 @@ def words(folder, stage=None):
 
 
 def draw(folder, figure, stage=None):
-    """Bed change of one lockage and of all of them, and what the water did."""
+    """Bed change of the latest lockage, of all of them if there were more, and what the water did."""
     from matplotlib.colors import SymLogNorm
-    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); g = Grid(case, case['size']); rows = json.loads((folder / 'results.json').read_text()); stage = len(rows) - 1 if stage is None else stage; d = np.load(folder / f'stage{stage}.npz'); log = np.loadtxt(folder / f'stage{stage}.log'); y = np.r_[-g.y[::-1], g.y]; ax = figure.subplots(3, 1, height_ratios=[1.25, 1.25, 1])
-    for a, name, z, unit, lim in ((ax[0], 'Latest single lockage' if len(rows) > 1 else 'One lockage', d['one'] * 1000, 'mm', None), (ax[1], f'After {rows[stage]["lockages"]:.0f} lockage' + 's' * (rows[stage]['lockages'] > 1.5), d['total'] * 100, 'cm', None)):
+    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); g = Grid(case, case['size']); rows = json.loads((folder / 'results.json').read_text()); stage = len(rows) - 1 if stage is None else stage; d = np.load(folder / f'stage{stage}.npz'); log = np.loadtxt(folder / f'stage{stage}.log'); y = np.r_[-g.y[::-1], g.y]
+    maps = [('One lockage' if rows[stage]['lockages'] < 1.5 else 'Latest single lockage', d['one'] * 1000, 'mm')] + ([(f'After {rows[stage]["lockages"]:.0f} lockages', d['total'] * 100, 'cm')] if rows[stage]['lockages'] > 1.5 else [])
+    ax = figure.subplots(len(maps) + 2, 1, height_ratios=[1.6] * len(maps) + [1, 1])
+    for a, (name, z, unit) in zip(ax, maps):
         z = np.where(g.wet, z, np.nan); lim = max(float(np.nanpercentile(abs(z), 99.5)), 1e-3); m = a.pcolormesh(g.x, y, mirror(z).T, cmap='BrBG_r', norm=SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10), shading='nearest', rasterized=True); figure.colorbar(m, ax=a, label=unit, pad=.01, format='%.3g'); _walls(a, case, g); a.set(aspect='equal', title=f'{name}: brown is shoaling, green is scour', ylabel='m', xlim=(5 - g.end, g.end - 5))
-    ax[1].set_xlabel('m along the lock'); a = ax[2]; t = log[:, 0]
-    for k, name, c in ((3, 'canal astern', '#9fb8cc'), (4, 'chamber', '#1f5fa8'), (5, 'canal ahead', '#5b8f6a')):
-        a.plot(t, log[:, k], label=name, color=c)
-    a.set(xlabel='seconds, waits left out', ylabel='water level, m'); a.legend(frameon=False, ncol=3, loc='upper right'); b = a.twinx(); b.plot(t, np.convolve(log[:, 7], np.ones(5) / 5, 'same'), color='#d9691e', lw=1); b.plot(t, np.convolve(log[:, 6], np.ones(5) / 5, 'same'), color='#d9691e', lw=1, ls='--'); b.set_ylabel('flow through a gate, m³/s', color='#d9691e'); a.set_title('Levels, and flow (solid: gate ahead, dashed: gate astern)')
-    figure.suptitle(case['name'])
+    ax[len(maps) - 1].set_xlabel('m along the lock'); t = log[:, 0]
+    for a, title, unit, lines in ((ax[-2], 'Water level', 'm', ((3, 'canal astern'), (4, 'chamber'), (5, 'canal ahead'))), (ax[-1], 'Flow through each gate', 'm³/s', ((6, 'gate astern'), (7, 'gate ahead')))):
+        for (k, name), c in zip(lines, ('#00b894', '#257de0', '#f47230') if len(lines) > 2 else ('#00b894', '#f47230')):
+            a.plot(t, log[:, k] if len(lines) > 2 else np.convolve(log[:, k], np.ones(5) / 5, 'same'), label=name, color=c, lw=2)
+        a.set_title(title); a.set_ylabel(unit); a.legend(frameon=False, ncol=3, loc='best'); a.spines[['top', 'right']].set_visible(False); a.grid(axis='y', color='#e4e4e4', lw=.8); a.set_axisbelow(True)
+    ax[-1].set_xlabel('seconds, waits left out'); figure.suptitle(case['name'])
+
+
+def compare(folder, other, figure, times=(12, 18, 24)):
+    """The filling of this lock beside an OpenFOAM run of the same one (vessel_case.py, tutorials/lockSph/openfoam-check.json)."""
+    import pyvista as pv
+    folder, passage = Path(folder), Path(other) / 'passage'; log = np.loadtxt(folder / 'stage0.log'); of = np.loadtxt(next(passage.glob('postProcessing/lock/*/lock.dat')), ndmin=2); (passage / 'a.foam').touch()
+    r = pv.OpenFOAMReader(str(passage / 'a.foam')); r.cell_to_point_creation = False; end = of[-1, 0]; ax = figure.subplots(2, 3); log = log[log[:, 0] <= end]; blue, orange = '#257de0', '#f47230'; x = np.arange(-19., 20., 2.); out = []; moments = [(t, w) for t, _, _, w in frames(folder) if t <= end]
+    near = lambda px, up, u, v: np.array([np.average(u[k], weights=v[k]) if (k := (abs(px - a) < 1) & up).any() else np.nan for a in x])
+    curves = ((ax[0, 0], 'Chamber level', 'm', log[:, 4], of[:, 9]), (ax[0, 1], 'Flow through the gate', 'm³/s', np.convolve(log[:, 7], np.ones(3) / 3, 'same'), -2 * of[:, 8]), (ax[0, 2], 'Gate opening', 'share of the width', log[:, 2], of[:, 5]))
+    for a, title, unit, mine, theirs in curves:
+        a.plot(of[:, 0], theirs, color=orange, lw=2, label='OpenFOAM'); a.plot(log[:, 0], mine, color=blue, lw=2, label='SPH'); a.set(title=title, ylabel=unit, xlabel='seconds')
+    for a, t in zip(ax[1], times):
+        when = min(r.time_values, key=lambda q: abs(q - t)); r.set_active_time_value(when); m = r.read()['internalMesh']; c = m.cell_centers().points; wet = m.cell_data['alpha.water'] > .5; theirs = near(c[:, 0], wet & (abs(c[:, 1]) < 1) & (c[:, 2] < c[:, 2].min() + 1), -m.cell_data['U'][:, 0], m.compute_cell_sizes()['Volume'])
+        w = min(moments, key=lambda q: abs(q[0] - t))[1]; mine = near(w[:, 0], w[:, 1] < w[:, 1].min() + 1, -w[:, 2], np.ones(len(w))); out.append((t, mine, theirs))
+        a.plot(x, theirs, color=orange, lw=2, label='OpenFOAM'); a.plot(x, mine, color=blue, lw=2, label='SPH'); a.set(title=f'Speed in the lowest metre at {t} s', ylabel='m/s', xlabel='m along the chamber (gate at 20)', ylim=(-.3, 3.6))
+    for a in ax.flat:
+        a.spines[['top', 'right']].set_visible(False); a.grid(axis='y', color='#e4e4e4', lw=.8); a.set_axisbelow(True)
+    ax[0, 0].legend(frameon=False); return x, out
 
 
 def movie(folder, output, stage=0, fps=12, until=None):
@@ -235,12 +257,16 @@ def movie(folder, output, stage=0, fps=12, until=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest='action', required=True)
-    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, help='particle spacing, m; default is the case\'s own, or 0.3333'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q.add_argument('--resume', action='store_true', help='keep the stages already finished in the folder'); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0); a = p.parse_args()
+    q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, help='particle spacing, m; default is the case\'s own, or 0.3333'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q.add_argument('--resume', action='store_true', help='keep the stages already finished in the folder'); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0)
+    q = sub.add_parser('compare'); q.add_argument('folder'); q.add_argument('openfoam'); q.add_argument('figure'); a = p.parse_args()
     if a.action == 'run':
         size = 1 / 3 if a.size and abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads, a.resume)
     elif a.action == 'draw':
         from matplotlib.figure import Figure
         f = Figure(figsize=(11, 9), layout='constrained'); draw(a.folder, f); f.savefig(a.figure, dpi=130)
+    elif a.action == 'compare':
+        from matplotlib.figure import Figure
+        f = Figure(figsize=(13, 7), layout='constrained'); compare(a.folder, a.openfoam, f); f.savefig(a.figure, dpi=130)
     else:
         movie(a.folder, a.output, a.stage)
 

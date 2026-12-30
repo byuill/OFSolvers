@@ -138,7 +138,7 @@ static inline void fetch(const R *from, const int *A, R *to, R spare) { int m = 
 static float *top_;
 static void surface(void) {
     int N = bx * by; static double *a; if (!a) { a = malloc(N * 8); top_ = malloc(N * 4); } memset(a, 0, N * 8);
-    for (int i = 0; i < n; i++) a[bedat(f[X][i], f[Y][i])] += f[M][i] / f[D][i];
+    for (int i = 0; i < n; i++) if (f[Z][i] < S.top + .5) a[bedat(f[X][i], f[Y][i])] += f[M][i] / RHO;
     #pragma omp parallel for
     for (int c = 0; c < N; c++) { int i0 = c / by, j0 = c % by; double s = 0, x0 = S.xa + (i0 + .5) * S.dp; int m = 0;
         for (int i = i0 - 1; i <= i0 + 1; i++) for (int j = j0 - 1; j <= j0 + 1; j++) { if (i < 0 || i >= bx || j < 0 || j >= by) continue; int d = i * by + j; double x = S.xa + (i + .5) * S.dp; if (!wetbed[d] || (x - gx[0]) * (x0 - gx[0]) < 0 || (x - gx[1]) * (x0 - gx[1]) < 0) continue; s += zb[d] + a[d] / (S.dp * S.dp); m++; }
@@ -146,21 +146,22 @@ static void surface(void) {
 }
 
 static void forces(void) {
-    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, rg = RHO * G, wv = S.dp * S.dp * S.dp, zref = fmin(S.level[0], fmin(S.level[1], S.level[2]));
+    const R hinv = 1.f / h, rc2 = 4 * h * h, kf = -5.f * 21.f / (16.f * M_PI * h*h*h) / (h * h), eta = .01f * h * h, rg = RHO * G, wv = S.dp * S.dp * S.dp, zref = fmin(S.level[0], fmin(S.level[1], S.level[2])) - 1;    /* a metre's worth of push stays in, or the water goes slack */
     #pragma omp parallel
     { static _Thread_local Buf bf;
     #pragma omp for schedule(dynamic, 256)
     for (int i = 0; i < n; i++) {
-        const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], pi = f[P][i], mi = mu[i], ri = 1.f / f[D][i]; V8 fx = {0}, fy = {0}, fz = {0}, ss = {0}, cx = {0}, cy = {0}, cz = {0}, kx = {0}, ky = {0}, kz = {0}; const R p2 = 2 * rg * (zref - zi); int one[2] = {0, 0}, two[2] = {0, 0}, na = nf[i], nz = nw[i]; const int *A = lf[i], *B = lw[i];
+        const R xi = f[X][i], yi = f[Y][i], zi = f[Z][i], ui = f[U][i], vi = f[V][i], wi = f[W][i], pi = f[P][i], mi = mu[i], ri = 1.f / f[D][i]; V8 fx = {0}, fy = {0}, fz = {0}, ss = {0}, cx = {0}, cy = {0}, cz = {0}, kx = {0}, ky = {0}, kz = {0}, held = {0}; const R p2 = 2 * rg * (zref - zi); int one[2] = {0, 0}, two[2] = {0, 0}, na = nf[i], nz = nw[i]; const int *A = lf[i], *B = lw[i];
         const R *w[9] = { f[X], f[Y], f[Z], f[U], f[V], f[W], f[P], room, mu }, *g[3] = { b[BX], b[BY], b[BZ] };
         if (slot[i] >= 0) { const int *K = pick + (size_t)slot[i] * 2 * MAXN; for (int k = 0; k < 9; k++) { fetch(w[k], K, bf[k], k ? 0 : 1e6f); w[k] = bf[k]; } for (int k = 0; k < 3; k++) { fetch(g[k], K + MAXN, bf[12 + k], k ? 0 : 1e6f); g[k] = bf[12 + k]; } one[1] = K[0]; two[1] = K[MAXN]; A = one; B = two; na = nz = 1; }
         EACH(na, A) { NEAR(w); const V8 du = ui - AT8(w[3] + j), dv = vi - AT8(w[4] + j), dw = wi - AT8(w[5] + j), vf = AT8(w[7] + j) * F, pr = -vf * (pi + AT8(w[6] + j)), k2 = vf * r2 / (r2 + eta), vs = (mi + AT8(w[8] + j)) * k2;
             fx += pr * rx + vs * du; fy += pr * ry + vs * dv; fz += pr * rz + vs * dw; ss -= k2 * (du*du + dv*dv + dw*dw);
-            const V8 st = vf * (p2 + rg * rz); cx += vf * rx; cy += vf * ry; cz += vf * rz; kx += st * rx; ky += st * ry; kz += st * rz; }
+            const V8 st = vf * (p2 + rg * rz); cx += vf * rx; cy += vf * ry; cz += vf * rz; held -= vf * r2; kx += st * rx; ky += st * ry; kz += st * rz; }
         EACH(nz, B) { NEAR(g); const V8 up = pi + rg * rz, pw = (V8)((I8)up & (up > 0)), pr = -wv * (pi + pw) * F; fx += pr * rx; fy += pr * ry; fz += pr * rz;
-            const V8 vf = wv * F, st = vf * (p2 + rg * rz); cx += vf * rx; cy += vf * ry; cz += vf * rz; kx += st * rx; ky += st * ry; kz += st * rz; }
+            const V8 vf = wv * F, st = vf * (p2 + rg * rz); cx += vf * rx; cy += vf * ry; cz += vf * rz; held -= vf * r2; kx += st * rx; ky += st * ry; kz += st * rz; }
         ax[i] = total(fx) * ri; ay[i] = total(fy) * ri; az[i] = total(fz) * ri - G; hx[i] = hy[i] = hz[i] = 0;
-        const R under = (top_[bedat(xi, yi)] - zi) / h - 1.5f; if (under > 0) { const R fade = fminf(under, 1), c = S.calm * fade; ax[i] += c * ri * total(kx); ay[i] += c * ri * total(ky); az[i] += c * (ri * total(kz) + G);          /* well under the surface: leave the still-water push out, exactly as gravity is */
+        const R under = (top_[bedat(xi, yi)] - zi) / h - 1.5f; const R round_ = (total(held) / 3 - .8f) * 10;                       /* 1 when a grain has water or wall all round it, less at a surface or in spray */
+        if (under > 0 && round_ > 0) { const R fade = fminf(under, 1) * fminf(round_, 1), c = S.calm * fade; ax[i] += c * ri * total(kx); ay[i] += c * ri * total(ky); az[i] += c * (ri * total(kz) + G);          /* well under the surface: leave the still-water push out, exactly as gravity is */
             R gx_ = total(cx), gy_ = total(cy), gz_ = total(cz), sp = sqrtf(ui*ui + vi*vi + wi*wi) + .05f, k = -S.even * fade * h * sp, m = sqrtf(gx_*gx_ + gy_*gy_ + gz_*gz_) * h * S.even; if (m > .5f) k *= .5f / m; hx[i] = k * gx_; hy[i] = k * gy_; hz[i] = k * gz_; } s2[i] = fmaxf(total(ss), 0);
     } }
 }
@@ -243,7 +244,7 @@ static double level_near(double x0, double x1) {                               /
     double vol = 0, ground = 0, area = 0; int m = lround((x1 - x0) / S.dp); double w = (x1 - x0) / m;                /* the ends move, so go by place, not by map cell */
     for (int i = 0; i < m; i++) for (int j = 0; j < by; j++) { double x = x0 + (i + .5) * w, y = (j + .5) * S.dp; if (inside(x, y)) { ground += zb[bedat(x, y)] * w * S.dp; area += w * S.dp; } }
     #pragma omp parallel for reduction(+:vol)
-    for (int i = 0; i < n; i++) { double in = fmin(x1 > S.xb + wallpos[1] - 1e-6 ? 1e3 : x1 - f[X][i], x0 < S.xa + wallpos[0] + 1e-6 ? 1e3 : f[X][i] - x0) / S.dp + .5; if (in > 0) vol += f[M][i] / f[D][i] * fmin(in, 1); }       /* a grain is one spacing wide, so it can lie partly in the strip */
+    for (int i = 0; i < n; i++) { double in = fmin(x1 - f[X][i], f[X][i] - x0) / S.dp + .5; if (in > 0 && f[Z][i] < S.top + .5) vol += f[M][i] / RHO * fmin(in, 1); }       /* by mass, since stretched water is not more water; a grain is one spacing wide, so it can lie partly in the strip */
     return area > 0 ? (ground + vol) / area : 0;
 }
 
@@ -299,7 +300,7 @@ int main(int argc, char **argv) {
         #pragma omp parallel for reduction(max:umax)
         for (int i = 0; i < n; i++) { double a = ax[i], e = ay[i], u = f[U][i], v = f[V][i], w = f[W][i]; int c = bedat(f[X][i], f[Y][i]); double hg = f[Z][i] - zb[c]; if (hg < S.dp) { double sp = hypot(u, v), k = KAPPA / log(fmax(hg / z0, 3)), dr = k * k * sp / S.dp; dr = 1 / (1 + dr * dt); u *= dr; v *= dr; }
             u = (u + a * dt) * damp; v = (v + e * dt) * damp; w = (w + az[i] * dt) * damp; f[U][i] = u; f[V][i] = v; f[W][i] = w; f[NUT][i] = S.cs * S.cs * S.dp * S.dp * sqrtf(s2[i]); double m = u*u + v*v + w*w; if (m > umax) umax = m; }
-        umax = sqrt(umax); if (!(umax < 60)) { fprintf(stderr, "blew up at t = %g s\n", t); return 1; }
+        umax = sqrt(umax); if (!(umax < .4 * S.c0)) { fprintf(stderr, "blew up at t = %g s\n", t); return 1; }
         #pragma omp parallel for
         for (int i = 0; i < n; i++) { cm[i] = f[MUD][i] / f[VOL][i]; csa[i] = f[SAND][i] / f[VOL][i]; mu[i] = f[NUT][i] + 1e-4; }
         density(dt);
@@ -310,7 +311,7 @@ int main(int argc, char **argv) {
         caught += bad;
         if (step % 5 == 0) { bedstep(5 * dt, t); }
         /* the ends move so that each approach acts as an endless canal at its own level */
-        if (step % 10 == 0) for (int e = 0; e < 2; e++) { double x0 = e ? S.xb + wallpos[1] : S.xa + wallpos[0], lv = e ? level_near(x0 - 3, x0) : level_near(x0, x0 + 3), depth = S.level[e * 2] - S.floor, want = sqrt(G / depth) * (S.level[e * 2] - lv); want = fmax(fmin(want, 1), -1) * (t < S.ramp ? 0 : 1); wallv[e] += .3 * ((e ? -want : want) - wallv[e]); }
+        if (step % 10 == 0) for (int e = 0; e < 2; e++) { double x0 = e ? S.xb + wallpos[1] : S.xa + wallpos[0], lv = e ? level_near(x0 - 6, x0 - 2) : level_near(x0 + 2, x0 + 6), depth = S.level[e * 2] - S.floor, want = sqrt(G / depth) * (S.level[e * 2] - lv); want = fmax(fmin(want, 1), -1) * (t < S.ramp ? 0 : 1); wallv[e] += .3 * ((e ? -want : want) - wallv[e]); }
         for (int e = 0; e < 2; e++) wallpos[e] += wallv[e] * dt; push_ends(dt); moved += (umax + .1) * dt;
         t += dt; step++; if (t >= nextb) { heights(); nextb = t + .5; moved = 1e9; }
         if (t >= nextl) { nextl += S.log; double v[2] = {0, 0}, m1 = 0, m2 = 0; 
