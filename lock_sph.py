@@ -26,7 +26,7 @@ SOURCE = HERE / 'applications/sph/lockSph.c'
 KINDS = {'sector': 0, 'lift': 1}
 LOCK = dict(length=40., width=10., floor=-4., top=1.5, wall=1., approach=24., canal=20., levels=[0., 0., .5])
 CYCLE = dict(start=4., open=45., stand=5., close=20., wait=600.)
-SEDIMENT = dict(mud=[.2, .2], sand=[0., 0.], mud_settling=5e-4, sand_size=1.5e-4, apron=5., loose=2., soft=.05, mud_share=.7, mud_density=500., sand_density=1600., settle_below=.1, fresh_moves=.15, native_moves=.6, fresh_rate=5e-4, native_rate=1e-4, grain_roughness=.001)
+SEDIMENT = dict(mud=[.2, .2], sand=[0., 0.], mud_settling=5e-4, sand_size=1.5e-4, apron=5., loose=2., soft=.05, mud_share=.7, mud_density=500., sand_density=1600., settle_below=.1, fresh_moves=.15, native_moves=.6, fresh_rate=5e-4, native_rate=1e-4, grain_roughness=.001, chamber=None)
 NEEDS = dict(lock=LOCK, cycle=CYCLE, sediment=SEDIMENT)
 
 
@@ -94,24 +94,45 @@ def read_bed(path, g):
 
 
 def timetable(case):
-    """Gate moves for one lockage: fill from ahead, stand, shut, empty astern, stand, shut. Each stand can hide a long wait."""
-    c = case['cycle']; a = c['start']; b = a + c['open']; d = b + c['stand']; e = d + c['close']; f = e + c['open']; h = f + c['stand']; end = h + c['close']; return dict(ahead=[(0, 0), (a, 0), (b, 1), (d, 1), (e, 0)], astern=[(0, 0), (e, 0), (f, 1), (h, 1), (end, 0)], hold=[(d, c['wait']), (h, c['wait'])], end=end)
+    """Gate moves for one lockage: fill from ahead, stand, wait, shut, empty astern, stand, wait, shut.
+    The particles sit out a wait, and the shutting after it: the solver's wait model covers both (seconds, and how many of them the gate takes to shut)."""
+    c = case['cycle']; shut = .5 if c['wait'] else c['close']; a = c['start']; b = a + c['open']; d = b + c['stand']; e = d + .1 + shut; f = e + c['open']; h = f + c['stand']; end = h + .1 + shut
+    return dict(ahead=[(0, 0), (a, 0), (b, 1), (d + .1, 1), (e, 0)], astern=[(0, 0), (e, 0), (f, 1), (h + .1, 1), (end, 0)], hold=[(q, c['wait'] + c['close'], c['close']) for q in (d, h)] if c['wait'] else [], end=end)
+
+
+def wait(case, depth, chamber, canal, seconds, tail=0., swirl=0.):
+    """One wait with a gate open, by the solver's wait model: mud left in the chamber, kg/m3, and settled on its floor, kg/m2."""
+    k, s = case['lock'], case['sediment']; a = k['length'], k['approach'] + k['wall'], k['width'] / 2, k['canal'] / 2, depth, chamber, canal, s['mud_settling'], s['settle_below'], swirl, seconds, tail
+    return tuple(map(float, subprocess.run([str(program()), 'wait', *map(repr, map(float, a))], check=True, capture_output=True, text=True).stdout.split()))
+
+
+def routine(case):
+    """Mud in the chamber's water, kg/m3, when one lockage has followed another for long enough that each starts as the last one did."""
+    k, c, (low, high) = case['lock'], case['cycle'], case['sediment']['mud']; deep = max(k['levels']) - k['floor']; shallow = min(k['levels']) - k['floor']; mud = low
+    for _ in range(60):
+        was = mud; mud = (mud * shallow + high * (deep - shallow)) / deep
+        for depth, canal in ((deep, high), (shallow, low)):
+            mud = wait(case, depth, mud, canal, c['wait'] + c['close'], c['close'])[0] if c['wait'] else mud
+        if abs(mud - was) < 1e-4 * max(low, high, 1e-9):
+            break
+    return mud
 
 
 def sound(case):
-    """Speed of sound used in the water: ten times the fastest flow, which keeps its volume within about 1%."""
-    v = case['lock']['levels']; return max(30., 10 * max((2 * 9.81 * max(max(v) - min(v), .1)) ** .5, 2.))
+    """Speed of sound used in the water: eight times the fastest flow, which keeps its volume within about 2%."""
+    v = case['lock']['levels']; return max(28., 8 * (2 * 9.81 * max(max(v) - min(v), .1)) ** .5)
 
 
 def effort(case, g):
     """Particles, steps and rough hours for one lockage on this computer."""
-    k = case['lock']; x = g.X[g.wet]; deep = np.where(x < g.gate, min(k['levels']), max(k['levels'])) - k['floor']; grains = float(deep.sum() / g.dx); steps = timetable(case)['end'] * (sound(case) + 2.5) / (.6 * 1.3 * g.dx); return dict(particles=grains, steps=steps, hours=grains * steps / (6.5e5 * (os.cpu_count() or 1)) / 3600)
+    k = case['lock']; x = g.X[g.wet]; deep = np.where(x < g.gate, min(k['levels']), max(k['levels'])) - k['floor']; grains = float(deep.sum() / g.dx); steps = timetable(case)['end'] * (sound(case) + 2.5) / (1.3 * g.dx); return dict(particles=grains, steps=steps, hours=grains * steps / (6.5e5 * (os.cpu_count() or 1)) / 3600)
 
 
-def settings(case, g, end=None, frame=1.):
-    k, s, t = case['lock'], case['sediment'], timetable(case); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p);
-    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=sound(case), cfl=.6, end=end or t['end'], frame=frame, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
-                level=' '.join(map(str, k['levels'])), conc=f"{s['mud'][0]} {s['sand'][0]} {s['mud'][0]} {s['sand'][0]} {s['mud'][1]} {s['sand'][1]}", ws=f"{s['mud_settling']} {settling_of(s['sand_size'])}", gate0=f"{-g.gate} {KINDS[case['gate']]}", gate1=f"{g.gate} {KINDS[case['gate']]}", opening0=flat(t['astern']), opening1=flat(t['ahead']), hold=flat(t['hold']) if case['cycle']['wait'] else '')
+def settings(case, g, end=None, frame=1., chamber=None):
+    """What the solver reads. `chamber` is the mud and sand in the chamber's water at the start, kg/m3."""
+    k, s, t = case['lock'], case['sediment'], timetable(case); inside = chamber or (s['mud'][0], s['sand'][0]); flat = lambda q: ' '.join(f'{a:g}' for p in q for a in p);
+    rows = dict(dp=repr(g.dx), xa=repr(-g.end), xb=repr(g.end), half=g.half, chalf=g.chalf, xl=g.xl, floor=k['floor'], top=k['top'], c0=sound(case), cfl=1, end=end or t['end'], frame=frame, ks=s['grain_roughness'], d50=s['sand_size'], tau_dep=s['settle_below'], tau_fresh=s['fresh_moves'], tau_native=s['native_moves'], m_fresh=s['fresh_rate'], m_native=s['native_rate'], dens_mud=s['mud_density'], dens_sand=s['sand_density'],
+                level=' '.join(map(str, k['levels'])), conc=f"{s['mud'][0]} {s['sand'][0]} {inside[0]} {inside[1]} {s['mud'][1]} {s['sand'][1]}", ws=f"{s['mud_settling']} {settling_of(s['sand_size'])}", gate0=f"{-g.gate} {KINDS[case['gate']]}", gate1=f"{g.gate} {KINDS[case['gate']]}", opening0=flat(t['astern']), opening1=flat(t['ahead']), hold=flat(t['hold']))
     return ''.join(f'{a} {b}\n' for a, b in rows.items())
 
 
@@ -124,11 +145,12 @@ def step_on(case, before, after, times, most=.25, g=None):
 
 
 def run(path, folder, size=None, frame=1., threads=0, resume=False):
-    case = load(path); size = size or case['size']; g = Grid(case, size); folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); (folder / 'case.json').write_text(json.dumps(dict(case, size=g.dx), indent=1)); exe = program(); bed = first_bed(case, g); (folder / 'settings.txt').write_text(settings(case, g, frame=frame) + (f'threads {threads}\n' if threads else '')); done, rows = 0., []
+    case = load(path); size = size or case['size']; g = Grid(case, size); folder = Path(folder); folder.mkdir(parents=True, exist_ok=True); (folder / 'case.json').write_text(json.dumps(dict(case, size=g.dx), indent=1)); exe = program(); bed = first_bed(case, g); done, rows = 0., []; mud = case['sediment']['chamber']; inside = routine(case) if mud is None else mud, 0.
     for k, times in enumerate(case['stages']):
+        (folder / 'settings.txt').write_text(settings(case, g, frame=frame, chamber=inside) + (f'threads {threads}\n' if threads else ''))
         if not (resume and (folder / f'stage{k}.npz').exists() and np.allclose(np.fromfile(folder / f'stage{k}.start'), np.concatenate([np.ravel(b) for b in bed]))):
             write_bed(folder / f'stage{k}.start', bed); subprocess.run([str(exe), str(folder / 'settings.txt'), str(folder / f'stage{k}.start'), str(folder / f'stage{k}')], check=True)
-        after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1, g=g) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]
+        after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1, g=g) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]; inside = r['chamber_mud'][1], r['chamber_sand']
         print(f"After {done:.0f} lockages: this one left {r['chamber_mm']:.3f} mm in the chamber and took up to {max(r['deepest_mm'], 0):.2f} mm from the bed outside", flush=True)
     return rows
 
@@ -140,7 +162,7 @@ def summary(case, g, dz):
 
 
 def balance(log):
-    d = np.loadtxt(log); mud = d[:, 8] - d[:, 10] + d[:, 12]; sand = d[:, 9] - d[:, 11] + d[:, 13]; moved = max(d[-1, 10] + d[-1, 12], 1e-9); return dict(peak_flow=float(np.abs(d[:, 6:8]).max()), fastest=float(d[8:, 14].max()), mud_error=float((mud[-1] - mud[0]) / moved), sand_error_kg=float(sand[-1] - sand[0]))
+    d = np.loadtxt(log); mud = d[:, 8] - d[:, 10] + d[:, 12]; sand = d[:, 9] - d[:, 11] + d[:, 13]; moved = max(d[-1, 10] + d[-1, 12], 1e-9); return dict(peak_flow=float(np.abs(d[:, 6:8]).max()), fastest=float(d[8:, 14].max()), chamber_mud=[float(d[0, 15]), float(d[-1, 15])], chamber_sand=float(d[-1, 16]), mud_error=float((mud[-1] - mud[0]) / moved), sand_error_kg=float(sand[-1] - sand[0]))
 
 
 def frames(folder, stage=0):
