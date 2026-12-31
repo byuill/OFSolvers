@@ -89,6 +89,22 @@ Choose **Bank stability** in the sidebar to see whether a bank stands or falls a
 the Vessels page** sends the changed bank back for the next flow run. See the
 [bank stability guide](docs/bank-stability.md) for limits.
 
+## Lock gates: shoaling and scour
+
+![A lock and its gates in the desktop app](docs/images/lock-gates-page.png)
+
+Choose **Lock gates: shoaling and scour** to see what working the gates does to the bed. There is no vessel, salt or bank wear here.
+
+| Page | What you set |
+| --- | --- |
+| Lock and gates | Chamber and canal size, water levels, sector or lift gates, opening and closing times, waits |
+| Mud and sand | Mud and sand in the canal, how fast they settle, and how easily the bed gives way |
+| Run | Particle size, and how many lockages to stand for |
+
+The line under the pages says how long a run will take. **Carry on a stopped run** keeps the stages already done.
+**Show results** draws the bed change, and the slider steps through the stages. It needs `gcc`. See the
+[SPH lock guide](docs/lock-sph.md) for checks and limits.
+
 ## Workflow and case folder
 
 Use **Open case** / **Select case folder** to choose an existing folder. The

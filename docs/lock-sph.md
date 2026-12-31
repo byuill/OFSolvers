@@ -9,10 +9,13 @@ SPH (smoothed particle hydrodynamics) follows moving particles of water instead 
 `applications/sph/lockSph.c`, written for this project. DualSPHysics was considered, but it has no suspended mud, so mud, sand and bed exchange would have had to be added to it.
 
 ```bash
-python lock_sph.py run tutorials/lockSph/sector-1m.json out --size 0.3333    # needs gcc; about 40 minutes on 2 cores, 6 with --size 0.5
+python lock_sph.py run tutorials/lockSph/sector-1m.json out --size 0.3333    # needs gcc; about 30 minutes on 2 cores, 6 with --size 0.5
 python lock_sph.py draw out out.png
 python lock_sph.py movie out out.mp4
+python lock_sph.py run tutorials/lockSph/sector-chain.json chain --resume    # carry on a chain that was stopped
 ```
+
+The desktop app has the same model on its **Lock gates: shoaling and scour** page.
 
 ![Bed change from one lockage](images/lock-sph.png)
 
@@ -35,16 +38,18 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 
 | Case | Particles | Left in chamber | Most scour | Scoured area | Mud lifted |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Sector, 0.5 m | 0.5 m | 0.24 mm | 0.2 mm | 7 m² | 3 kg |
-| Sector, 0.5 m, opened in 15 s | 0.5 m | 0.23 mm | 0.1 mm | 8 m² | 5 kg |
-| Lift, 0.5 m | 0.5 m | 0.24 mm | 0.2 mm | 35 m² | 10 kg |
-| Sector, 1 m | 0.5 m | 0.22 mm | 0.9 mm | 56 m² | 25 kg |
-| Sector, 1 m | 0.33 m | 0.23 mm | 1.2 mm | 72 m² | 35 kg |
+| Sector, 0.5 m | 0.5 m | 0.24 mm | 0.1 mm | 6 m² | 2 kg |
+| Sector, 0.5 m, opened in 15 s | 0.5 m | 0.23 mm | none left | none left | 2 kg |
+| Lift, 0.5 m | 0.5 m | 0.23 mm | 0.1 mm | 10 m² | 6 kg |
+| Sector, 1 m | 0.5 m | 0.21 mm | 0.9 mm | 90 m² | 18 kg |
+| Sector, 1 m | 0.33 m | 0.22 mm | 1.0 mm | 89 m² | 21 kg |
+
+"None left" means that the mud settling in the waits covers what the jet took.
 
 - **Shoaling comes from the waits, not the gates.** Mud settles while the chamber stands still. The type and speed of gate hardly change it.
-- **Scour is a narrow tongue.** Each jet clears a strip about 3 m wide and 10 to 14 m long down the middle, and mud piles up just beyond it.
-- **Level difference matters most.** Going from 0.5 m to 1 m lifts about nine times as much mud.
-- **Lift gates scour more widely** than sector gates at the same difference, because the water leaves along the floor.
+- **Scour is a narrow tongue.** Each jet clears a strip 2 to 3 m wide down the middle. It reaches about 16 m into the chamber and 20 m or more down the lower canal.
+- **Level difference matters most.** Going from 0.5 m to 1 m lifts about eight times as much mud.
+- **Lift gates lift more mud** than sector gates at the same difference, because the water leaves along the floor.
 
 **Many lockages.** `sector-chain.json` runs five lockages with a changing bed, each standing for a longer stretch, 631 in all. That is six weeks at 15 a day:
 
@@ -58,13 +63,32 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 
 | Check | Result |
 | --- | --- |
-| Dam break, 4.5 m onto 4 m, against Stoker's exact solution | level within 0.04 m, speed 8% high |
-| Mud settling in still water | 8% below the hand calculation |
+| Filling by 1 m, against the OpenFOAM lock model | peak flow 26 to 27 m³/s against 29, chamber level within 0.09 m |
+| Fastest water near the bed after 18 s | 2.9 m/s against 3.1 (0.5 m particles: 2.6) |
+| How far the jet has come after 24 s | 16 m, against 21 in OpenFOAM (0.5 m particles: 15 m) |
+| Dam break, 4.5 m onto 4 m, against interFoam on fine cells | level within 0.08 m, speed within 12% |
+| Mud settling in still water | within 1% of the hand calculation |
 | Mud lost or gained in a lockage | under 0.1% of what moved |
-| Flow through a sector gate a sixth to a fifth open | coefficient 0.64 to 0.71 (OpenFOAM model: 0.68) |
-| Particles of 0.5 m against 0.33 m | shoaling within 3%, deepest scour 25% and mud lifted 40% higher with the finer |
+| Particles of 0.5 m against 0.33 m | shoaling 3% higher with the finer, scoured area the same, deepest scour and mud lifted about 20% higher |
 
-`tests/test_lock_sph.py` repeats the first four on coarse particles.
+![SPH and OpenFOAM filling the same lock](images/lock-sph-openfoam.png)
+
+OpenFOAM is a second model here, not a measurement. Both used gates that slide straight and open at the same rate. To repeat it:
+
+```bash
+python vessel_case.py run tutorials/vesselWake/lock-sph-check.json of
+python lock_sph.py compare out of compare.png
+```
+
+`tests/test_lock_sph.py` repeats the dam break, the settling and a filling on coarse particles.
+
+## How the water is pushed
+
+Plain SPH lost the jet within about 10 m, because the big still-water pressure made the particles jostle and that ate the jet's energy. Three things cure most of it:
+
+- Below the surface, the still-water part of the pressure is left out, along with the gravity it balances. A metre's worth is kept, or the water goes slack and levels drift.
+- Particles are nudged towards even spacing by moving them, without changing their speed.
+- Gates are sheets with no thickness, so opening and shutting them no longer pushes water about.
 
 ## Settings
 
@@ -84,7 +108,10 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 - **All sediment values are typical, not measured.** Settling speed, mud in the water and bed strength set the size of every number here.
 - One lock size has been tried, and it is a test lock, not a real one.
 - Openings under about four particles are poorly resolved. Valves in the gates were tried and left out for this reason.
-- Gates are 1.3 to 2 m thick, more than real ones, and slide sideways instead of swinging. A closing gate pushes out more water than it should, which raises the end level by up to 0.1 m.
+- Gates slide sideways instead of swinging, and have no thickness.
+- Jets still die out a little early (see the checks), so scour far from the gate is on the low side.
+- With a 1 m difference the lower jet runs to the end of the modelled canal. Raise `approach` in `lock` to see all of it, as `sector-chain.json` does.
+- Levels can stand up to 0.06 m off after a lockage.
 - The two leaves mirror each other, so the jet cannot swing to one side.
 - During waits, leftover currents, density currents from muddy water and passing vessels are left out. These would stir up mud, so shoaling may be too high.
 - Settled mud does not harden with time. Sand inside firm mud comes out only as the mud does.

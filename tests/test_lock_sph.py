@@ -59,3 +59,4 @@ def test_cases_load_and_grids_fit():
 
 def test_repeating_lockages_never_digs_below_the_hard_floor():
     c = L.load({}); g = L.Grid(c, .5); a = L.first_bed(c, g); b = tuple(q.copy() for q in a); b[1][g.wet, 0] -= 1.; new, used = L.step_on(c, a, b, 500, most=1.); assert (new[1] >= 0).all() and (new[2] >= 0).all() and (L.height(c, new) >= new[0] - 1e-9).all() and 0 < used <= 500
+    b[1][:3, :, 0] += 90.; new, used = L.step_on(c, a, b, 500, most=1., g=g); assert used > 100 and new[1][:3, :, 0].max() < 200           # mud swept up by the end wall does not hold the chain back

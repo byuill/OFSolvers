@@ -105,7 +105,7 @@ def sound(case):
 
 def effort(case, g):
     """Particles, steps and rough hours for one lockage on this computer."""
-    k = case['lock']; x = g.X[g.wet]; deep = np.where(x < g.gate, min(k['levels']), max(k['levels'])) - k['floor']; grains = float(deep.sum() / g.dx); steps = timetable(case)['end'] * (sound(case) + 2.5) / (.6 * 1.3 * g.dx); return dict(particles=grains, steps=steps, hours=grains * steps / (8.5e5 * (os.cpu_count() or 1)) / 3600)
+    k = case['lock']; x = g.X[g.wet]; deep = np.where(x < g.gate, min(k['levels']), max(k['levels'])) - k['floor']; grains = float(deep.sum() / g.dx); steps = timetable(case)['end'] * (sound(case) + 2.5) / (.6 * 1.3 * g.dx); return dict(particles=grains, steps=steps, hours=grains * steps / (6.5e5 * (os.cpu_count() or 1)) / 3600)
 
 
 def settings(case, g, end=None, frame=1.):
@@ -115,9 +115,12 @@ def settings(case, g, end=None, frame=1.):
     return ''.join(f'{a} {b}\n' for a, b in rows.items())
 
 
-def step_on(case, before, after, times, most=.25):
-    """Bed after `times` more lockages like the last one. Stops short where a spot would run out of ground, or change by more than `most` m."""
-    change = [(a - b) * times for a, b in zip(after[1:], before[1:])]; dens = np.array([case['sediment']['mud_density'], case['sediment']['sand_density']]); worst = float(np.percentile(np.abs(sum(c / dens for c in change).sum(-1)), 99.8)); used = times * min(1., most / max(worst, 1e-9)); fresh, native = (after[k + 1] + change[k] * used / times for k in (0, 1)); short = np.minimum(fresh, 0); return (after[0], np.maximum(fresh, 0), np.maximum(native + short, 0)), used
+def step_on(case, before, after, times, most=.25, g=None):
+    """Bed after `times` more lockages like the last one. Stops short where a spot would run out of ground, or change by more than `most` m. The last 5 m of canal follow the bed next to them, since the moving end wall sweeps up mud there."""
+    change = [(a - b) * times for a, b in zip(after[1:], before[1:])]; rim = round(5 / g.dx) if g else 0
+    for c in change if rim else ():
+        c[:rim], c[-rim:] = c[rim], c[-rim - 1]
+    dens = np.array([case['sediment']['mud_density'], case['sediment']['sand_density']]); worst = float(np.percentile(np.abs(sum(c / dens for c in change).sum(-1)), 99.8)); used = times * min(1., most / max(worst, 1e-9)); fresh, native = (after[k + 1] + change[k] * used / times for k in (0, 1)); short = np.minimum(fresh, 0); return (after[0], np.maximum(fresh, 0), np.maximum(native + short, 0)), used
 
 
 def run(path, folder, size=None, frame=1., threads=0, resume=False):
@@ -125,8 +128,8 @@ def run(path, folder, size=None, frame=1., threads=0, resume=False):
     for k, times in enumerate(case['stages']):
         if not (resume and (folder / f'stage{k}.npz').exists() and np.allclose(np.fromfile(folder / f'stage{k}.start'), np.concatenate([np.ravel(b) for b in bed]))):
             write_bed(folder / f'stage{k}.start', bed); subprocess.run([str(exe), str(folder / 'settings.txt'), str(folder / f'stage{k}.start'), str(folder / f'stage{k}')], check=True)
-        after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]
-        print(f"After {done:.0f} lockages: this one left {r['chamber_mm']:.3f} mm in the chamber and took up to {r['deepest_mm']:.2f} mm from the bed outside", flush=True)
+        after = read_bed(folder / f'stage{k}.bed', g); one = height(case, after) - height(case, bed); new, used = step_on(case, bed, after, times - 1, g=g) if times > 1 else (after, 0.); done += 1 + used; bed = new; np.savez_compressed(folder / f'stage{k}.npz', one=one, total=height(case, bed) - height(case, first_bed(case, g)), fresh=bed[1]); rows.append(dict(summary(case, g, one), stage=k + 1, lockages=done, **balance(folder / f'stage{k}.log'))); (folder / 'results.json').write_text(json.dumps(rows, indent=1)); r = rows[-1]
+        print(f"After {done:.0f} lockages: this one left {r['chamber_mm']:.3f} mm in the chamber and took up to {max(r['deepest_mm'], 0):.2f} mm from the bed outside", flush=True)
     return rows
 
 
@@ -172,6 +175,10 @@ def _walls(ax, case, g, gates=None, plan=True):
                 rise = o * (k['top'] - k['floor']) if case['gate'] == 'lift' else 0; ax.plot([x, x], [k['floor'] + rise, k['top'] + rise], color=red, lw=5, solid_capstyle='butt')
 
 
+def marks(lim):
+    big = 10. ** np.floor(np.log10(lim)); return [-big, -big / 10, 0, big / 10, big]
+
+
 def sketch(case, g, figure):
     """The lock from above and along the middle, and when the gates move."""
     from matplotlib.patches import Rectangle
@@ -202,12 +209,12 @@ def draw(folder, figure, stage=None):
     maps = [('One lockage' if rows[stage]['lockages'] < 1.5 else 'Latest single lockage', d['one'] * 1000, 'mm')] + ([(f'After {rows[stage]["lockages"]:.0f} lockages', d['total'] * 100, 'cm')] if rows[stage]['lockages'] > 1.5 else [])
     ax = figure.subplots(len(maps) + 2, 1, height_ratios=[1.6] * len(maps) + [1, 1])
     for a, (name, z, unit) in zip(ax, maps):
-        z = np.where(g.wet, z, np.nan); lim = max(float(np.nanpercentile(abs(z), 99.5)), 1e-3); m = a.pcolormesh(g.x, y, mirror(z).T, cmap='BrBG_r', norm=SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10), shading='nearest', rasterized=True); figure.colorbar(m, ax=a, label=unit, pad=.01, format='%.3g'); _walls(a, case, g); a.set(aspect='equal', title=f'{name}: brown is shoaling, green is scour', ylabel='m', xlim=(5 - g.end, g.end - 5))
+        z = np.where(g.wet, z, np.nan); lim = max(float(np.nanpercentile(abs(z), 99.5)), 1e-3); m = a.pcolormesh(g.x, y, mirror(z).T, cmap='BrBG_r', norm=SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10), shading='nearest', rasterized=True); figure.colorbar(m, ax=a, label=unit, pad=.01, format='%.3g', ticks=marks(lim)); _walls(a, case, g); a.set(aspect='equal', title=f'{name}: brown is shoaling, green is scour', ylabel='m', xlim=(5 - g.end, g.end - 5))
     ax[len(maps) - 1].set_xlabel('m along the lock'); t = log[:, 0]
     for a, title, unit, lines in ((ax[-2], 'Water level', 'm', ((3, 'canal astern'), (4, 'chamber'), (5, 'canal ahead'))), (ax[-1], 'Flow through each gate', 'm³/s', ((6, 'gate astern'), (7, 'gate ahead')))):
         for (k, name), c in zip(lines, ('#00b894', '#257de0', '#f47230') if len(lines) > 2 else ('#00b894', '#f47230')):
             a.plot(t, log[:, k] if len(lines) > 2 else np.convolve(log[:, k], np.ones(5) / 5, 'same'), label=name, color=c, lw=2)
-        a.set_title(title); a.set_ylabel(unit); a.legend(frameon=False, ncol=3, loc='best'); a.spines[['top', 'right']].set_visible(False); a.grid(axis='y', color='#e4e4e4', lw=.8); a.set_axisbelow(True)
+        a.set_title(title, loc='left'); a.set_ylabel(unit); a.legend(frameon=False, ncol=3, loc='lower right', bbox_to_anchor=(1, .98), borderaxespad=0); a.spines[['top', 'right']].set_visible(False); a.grid(axis='y', color='#e4e4e4', lw=.8); a.set_axisbelow(True)
     ax[-1].set_xlabel('seconds, waits left out'); figure.suptitle(case['name'])
 
 
@@ -238,7 +245,7 @@ def movie(folder, output, stage=0, fps=12, until=None):
     top = max(case['sediment']['mud']) * 1.5 + 1e-6; norms = Normalize(0, .8 * peak), Normalize(0, top), SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10); maps = 'viridis', 'YlOrBr', 'BrBG_r'
     pipe = subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '1280x720', '-r', str(fps), '-i', '-', '-c:v', 'libx264', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', '24', str(part)], stdin=subprocess.PIPE)
     for a, n, c, label in zip(ax, norms, maps, ('m/s', 'kg/m³', 'mm')):
-        f.colorbar(ScalarMappable(n, c), ax=a, label=label, pad=.01, format='%.2g')
+        f.colorbar(ScalarMappable(n, c), ax=a, label=label, pad=.01, format='%.2g', ticks=marks(lim) if n is norms[2] else None)
     for now, gates, layers, water in frames(folder, stage):
         first = layers[..., 0] if first is None else first
         if until and now > until:
