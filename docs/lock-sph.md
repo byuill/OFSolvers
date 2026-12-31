@@ -84,7 +84,7 @@ python lock_sph.py compare out of compare.png
 
 ## How the water is pushed
 
-Plain SPH lost the jet within about 10 m, because the big still-water pressure made the particles jostle and that ate the jet's energy. Three things cure most of it:
+Plain SPH lost the jet within about 10 m, because the big still-water pressure made the particles jostle and that ate the jet's energy. Three things win part of it back, though the jet still falls short (see the checks):
 
 - Below the surface, the still-water part of the pressure is left out, along with the gravity it balances. A metre's worth is kept, or the water goes slack and levels drift.
 - Particles are nudged towards even spacing by moving them, without changing their speed.
