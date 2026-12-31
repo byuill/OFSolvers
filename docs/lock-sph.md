@@ -32,7 +32,7 @@ The mud in the chamber's water at the start is worked out for a lock in routine 
 | `sector-fast.json` | Opened in 15 s |
 | `lift-gates.json` | Gates that rise, so water leaves along the floor |
 | `sector-1m.json` | 1 m difference in level |
-| `sector-chain.json` | 1 m difference, 631 lockages with a changing bed |
+| `sector-chain.json` | 1 m difference, hundreds of lockages with a changing bed |
 
 ## Results
 
@@ -52,13 +52,14 @@ The mud in the chamber's water at the start is worked out for a lock in routine 
 - **Level difference matters most for scour.** Going from 0.5 m to 1 m lifts about five times as much mud.
 - **Lift gates lift more mud** than sector gates at the same difference, because the water leaves along the floor.
 
-**Many lockages.** `sector-chain.json` runs five lockages with a changing bed, each standing for a longer stretch, 631 in all. That is six weeks at 15 a day:
+**Many lockages.** `sector-chain.json` runs five lockages with a changing bed, each standing for a longer stretch. It asks for 631 and reached 575,
+because a stage stops early where the bed would change by more than 25 cm. That is 38 days at 15 a day, with 0.33 m particles:
 
-- The chamber gains 14 cm on average, and up to 31 cm in ridges beside the jet, 18 m inside the upper gate.
+- The chamber gains 12 cm on average, and 17 cm at most.
 - The jets sweep their strip down to the hard floor within about 100 lockages and keep most of it clear.
-- Past the apron, the lower gate's jet takes the soft mud and then digs into the firm ground, 12 cm down on average and 20 cm at most.
+- Past the apron, the lower gate's jet takes the soft mud and then digs into the firm ground, 15 cm down on average and 31 cm at most.
 
-![Bed change after 631 lockages](images/lock-sph-chain.png)
+![Bed change after 575 lockages](images/lock-sph-chain.png)
 
 ## Checks
 
