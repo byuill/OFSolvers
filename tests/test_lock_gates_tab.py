@@ -35,6 +35,6 @@ def test_mistakes_block_the_run(qapp):
 
 def test_save_and_run_in_a_case_folder(qapp, dialogs, tmp_path):
     tab = LockGatesTab(); tab.run(); assert dialogs and 'case folder' in dialogs[0]
-    tab.set_case_directory(str(tmp_path)); seen = []; tab.command_requested.connect(lambda c, n: seen.append((c, n))); tab.run(); tab.resume(); assert seen[0][0][2:] == ['run', CASE_FILE, RESULTS] and seen[1][0][-1] == '--resume' and (tmp_path / CASE_FILE).is_file()
+    tab.set_case_directory(str(tmp_path)); seen = []; tab.command_requested.connect(lambda c, n: seen.append((c, n))); tab.run(); tab.resume(); tab.estimate(); assert seen[2][0][2:] == ['quick', CASE_FILE] and seen[0][0][2:] == ['run', CASE_FILE, RESULTS] and seen[1][0][-1] == '--resume' and (tmp_path / CASE_FILE).is_file()
     tab.show_results(); assert 'Run the lock first' in dialogs[-1]
     again = LockGatesTab(); again.set_case_directory(str(tmp_path)); assert again.settings() == tab.settings()

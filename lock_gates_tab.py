@@ -41,8 +41,8 @@ class LockGatesTab(QWidget):
         results = QWidget(); box = QVBoxLayout(results); self.result_figure = Figure(figsize=(7, 7), layout='constrained'); self.result_canvas = FigureCanvasQTAgg(self.result_figure); box.addWidget(scrolled(self.result_canvas, 640), 1)
         row = QHBoxLayout(); self.slider = QSlider(Qt.Orientation.Horizontal); self.slider.setEnabled(False); row.addWidget(QLabel('Stage')); row.addWidget(self.slider, 1); box.addLayout(row); self.result_text = QLabel('Run the lock, then choose Show results.'); self.result_text.setWordWrap(True); box.addWidget(self.result_text); self.views.addTab(results, 'Results')
         split.setSizes([470, 640]); self.status = QLabel(); self.status.setWordWrap(True); self.status.setObjectName('diagnosticSummary'); root.addWidget(self.status)
-        names = ('Save lock', self.save), ('Save and run', self.run), ('Carry on a stopped run', self.resume), ('Show results', self.show_results), ('Make movie', self.make_movie); row = QHBoxLayout()
-        self.save_button, self.run_button, self.resume_button, self.results_button, self.movie_button = buttons = [QPushButton(n) for n, _ in names]
+        names = ('Save lock', self.save), ('Quick estimate', self.estimate), ('Save and run', self.run), ('Carry on a stopped run', self.resume), ('Show results', self.show_results), ('Make movie', self.make_movie); row = QHBoxLayout()
+        self.save_button, self.quick_button, self.run_button, self.resume_button, self.results_button, self.movie_button = buttons = [QPushButton(n) for n, _ in names]
         for button, (_, action) in zip(buttons, names):
             button.clicked.connect(action); row.addWidget(button)
         root.addLayout(row); self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(200); self.timer.timeout.connect(self.refresh); self.slider.valueChanged.connect(self.show_stage); self.show_case(dict(lock=dict(levels=[0, 0, 1.], top=2.)))
@@ -69,7 +69,7 @@ class LockGatesTab(QWidget):
         for label, value in SIZES:
             self.size.addItem(label, value)
         self.size.currentIndexChanged.connect(self.changed); form.addRow('Size of the water particles', self.size); self._note(form, 'Smaller is truer near the gates and much slower: half the size takes about 16 times as long.')
-        form = self._group(page, 'Many lockages', [('per_day', 'Lockages a day', 15, .1, 200, 1, 'Only used to turn counts into days')]); self.stage_text = QLineEdit(); self.stage_text.textChanged.connect(self.changed); form.addRow('Lockages in each stage', self.stage_text)
+        self._note(form, 'Quick estimate gives the shoaling for shorter and longer waits in a few seconds, without the jets or a map.'); form = self._group(page, 'Many lockages', [('per_day', 'Lockages a day', 15, .1, 200, 1, 'Only used to turn counts into days')]); self.stage_text = QLineEdit(); self.stage_text.textChanged.connect(self.changed); form.addRow('Lockages in each stage', self.stage_text)
         self._note(form, 'One number is one computed lockage standing for that many. "1" is a single lockage. "1, 30, 100, 200" is four runs on a changing bed, 331 lockages in all.'); page.addStretch()
 
     # ------------------------------------------------------------ settings
@@ -114,7 +114,7 @@ class LockGatesTab(QWidget):
             data = self.settings(); case = ls.load({k: v for k, v in data.items() if k != 'size'}); g = ls.Grid(case, data['size']); need = ls.effort(case, g); good = True
         except (ValueError, TypeError, KeyError) as exc:
             self.status.setText(f'Fix this first: {exc}')
-        for button in (self.save_button, self.run_button, self.resume_button):
+        for button in (self.save_button, self.quick_button, self.run_button, self.resume_button):
             button.setEnabled(good)
         if not good:
             return
@@ -133,6 +133,11 @@ class LockGatesTab(QWidget):
     def run(self, _=False, extra=()):
         if self.save():
             self.command_requested.emit([sys.executable, str(ROOT / 'lock_sph.py'), 'run', CASE_FILE, RESULTS, *extra], 'lock_gates')
+
+    def estimate(self):
+        """Shoaling from the waits alone, in seconds; printed in the log like any run."""
+        if self.save():
+            self.command_requested.emit([sys.executable, str(ROOT / 'lock_sph.py'), 'quick', CASE_FILE], 'lock_gates_quick')
 
     def resume(self):
         self.run(extra=('--resume',))

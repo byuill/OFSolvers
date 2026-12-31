@@ -4,6 +4,7 @@
 
     python lock_sph.py run CASE FOLDER [--size 0.3333]     one lockage, or a chain of them if the case has "stages"
     python lock_sph.py run CASE FOLDER --resume            carry on with a chain that was stopped
+    python lock_sph.py quick CASE                          seconds, not minutes: shoaling from the waits alone, for several waits
     python lock_sph.py draw FOLDER FIGURE
     python lock_sph.py movie FOLDER OUTPUT.mp4
     python lock_sph.py compare FOLDER OPENFOAM_FOLDER FIGURE   the first filling beside an OpenFOAM run of the same lock
@@ -116,6 +117,27 @@ def routine(case):
         if abs(mud - was) < 1e-4 * max(low, high, 1e-9):
             break
     return mud
+
+
+
+def shoaling(case):
+    """Mud left on the chamber floor by one lockage in routine use, mm, without the particles: settling alone, and with muddy water creeping through the open gate. Jets are left out."""
+    k, c, s = case['lock'], case['cycle'], case['sediment']; low, high = s['mud']; deep = max(k['levels']) - k['floor']; shallow = min(k['levels']) - k['floor']; seconds = c['wait'] + c['close']; mud = low
+    for _ in range(300):
+        fell = 0.; mud = (mud * shallow + high * (deep - shallow)) / deep
+        for depth in (deep, shallow):
+            share = min(s['mud_settling'] * seconds / depth, 1.); fell += share * mud * depth; mud *= 1 - share
+    alone = fell; mud = routine(case); fell = 0.; mud = (mud * shallow + high * (deep - shallow)) / deep
+    for depth, canal in ((deep, high), (shallow, low)):
+        mud, down = wait(case, depth, mud, canal, seconds, c['close']); fell += down
+    return alone / s['mud_density'] * 1000, fell / s['mud_density'] * 1000
+
+
+def quick(path, minutes=(2, 5, 10, 20, 30, 60)):
+    """Print the shoaling estimate for this lock with shorter and longer waits."""
+    case = load(path); print('Mud left in the chamber by one lockage, from the waits alone (no jets), in mm\nWait at each level   Settling only   With muddy water creeping in')
+    for m in minutes:
+        a, b = shoaling(dict(case, cycle=dict(case['cycle'], wait=60. * m))); print(f'{m:4d} minutes         {a:8.3f}        {b:8.3f}', flush=True)
 
 
 def sound(case):
@@ -287,9 +309,11 @@ def movie(folder, output, stage=0, fps=12, until=None):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sub = p.add_subparsers(dest='action', required=True)
     q = sub.add_parser('run'); q.add_argument('case'); q.add_argument('folder'); q.add_argument('--size', type=float, help='particle spacing, m; default is the case\'s own, or 0.3333'); q.add_argument('--frame', type=float, default=1.); q.add_argument('--threads', type=int, default=0); q.add_argument('--resume', action='store_true', help='keep the stages already finished in the folder'); q = sub.add_parser('draw'); q.add_argument('folder'); q.add_argument('figure'); q = sub.add_parser('movie'); q.add_argument('folder'); q.add_argument('output'); q.add_argument('--stage', type=int, default=0)
-    q = sub.add_parser('compare'); q.add_argument('folder'); q.add_argument('openfoam'); q.add_argument('figure'); a = p.parse_args()
+    q = sub.add_parser('quick'); q.add_argument('case'); q = sub.add_parser('compare'); q.add_argument('folder'); q.add_argument('openfoam'); q.add_argument('figure'); a = p.parse_args()
     if a.action == 'run':
         size = 1 / 3 if a.size and abs(a.size - 1 / 3) < .001 else a.size; run(a.case, a.folder, size, a.frame, a.threads, a.resume)
+    elif a.action == 'quick':
+        quick(a.case)
     elif a.action == 'draw':
         from matplotlib.figure import Figure
         f = Figure(figsize=(11, 9), layout='constrained'); draw(a.folder, f); f.savefig(a.figure, dpi=130)

@@ -75,3 +75,4 @@ def test_a_wait_settles_by_hand_and_a_busy_lock_repeats():
     case = L.load({}); left, fell = L.wait(case, 5., .2, .2, 600.); assert fell == pytest.approx(.2 * 5e-4 * 600, rel=.01) and left == pytest.approx(.2 - fell / 5, rel=.01)
     stirred = L.wait(case, 5., .2, .2, 600., swirl=.5)[1]; assert .7 * fell < stirred < fell                        # leftover swirl holds mud off the bed for a short while
     mud = L.routine(case); assert .1 < mud < .2 and L.routine(L.load({'cycle': {'wait': 60.}})) > mud
+    alone, crept = L.shoaling(case); longer = L.shoaling(L.load({'cycle': {'wait': 1800.}})); assert crept > alone > .05 and longer[1] / longer[0] > crept / alone      # the longer the gate stands open, the more creeps in
