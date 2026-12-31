@@ -1,0 +1,9 @@
+{
+ "name": "Step-pool creek, 2.5 m3/s",
+ "flow": 2.5,
+ "size": 0.1,
+ "seed": 7,
+ "channel": {"length": 42.0, "slope": 0.08, "step_length": 6.8, "width": 5.4},
+ "gravel": {"thickness": 0.09, "d50": 0.032},
+ "cobbles": {"number": 2200, "size": [0.09, 0.26]}
+}

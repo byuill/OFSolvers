@@ -19,7 +19,7 @@
 #define KAPPA 0.41f
 typedef float R;
 
-static struct { double dp, lx, ly, c0, cfl, alpha, cs, delta, even, end, frame, film0, film1, film, mean0, q, ramp, slot[4], ks_rock, ks_gravel, d50, crit, feed, cd, cl, grip, bed0; int threads, moving; } S;
+static struct { double dp, lx, ly, c0, cfl, alpha, cs, delta, even, end, frame, film0, film1, film, mean0, q, ramp, slot[4], ks_rock, ks_gravel, d50, crit, feed, cd, cl, grip, bed0, base; int threads, moving; } S;
 static double num(const char *t, const char *k, double d) { char key[64]; snprintf(key, 64, "\n%s ", k); const char *p = strstr(t, key); return p ? atof(p + strlen(key)) : d; }
 
 /* ---- ground: rock and gravel on a fine map ---- */
@@ -161,7 +161,7 @@ static void stones(double dt) {
             double heavy = m * (1 + .5 * cwet[k] * RHO / ROCK); for (int q = 0; q < 3; q++) { cv[k][q] += F[q] / heavy * e; cw[k][q] += T[q] / I * e; } }
         for (int q_ = 0; q_ < busy; q_++) { int k = who[q_]; for (int q = 0; q < 3; q++) c_[k][q] += cv[k][q] * e; } }
     for (int q_ = 0; q_ < busy; q_++) { int k = who[q_]; double sp = sqrt(cv[k][0]*cv[k][0] + cv[k][1]*cv[k][1] + cv[k][2]*cv[k][2]); if (sp < .04) calm[k] -= dt; else calm[k] = .3; 
-        if (c_[k][0] > S.lx || c_[k][0] < 0) { calm[k] = 1e9; awake[k] = 0; c_[k][0] = c_[k][0] < 0 ? 0 : S.lx + 5; c_[k][2] = -99; memset(cv[k], 0, 24); memset(cw[k], 0, 24); }
+        if (c_[k][0] > S.lx - .3 || c_[k][0] < 0 || c_[k][1] < 0 || c_[k][1] > S.ly) { calm[k] = 1e9; awake[k] = 0; c_[k][0] = c_[k][0] < 0 ? 0 : S.lx + 5; c_[k][2] = -99; memset(cv[k], 0, 24); memset(cw[k], 0, 24); }
         else if (calm[k] <= 0) { awake[k] = 0; calm[k] = 1; memset(cv[k], 0, 24); memset(cw[k], 0, 24); } }
 }
 
@@ -205,7 +205,7 @@ static void save(FILE *fr, double t) {
 int main(int argc, char **argv) {
     if (argc < 5) return 2; FILE *in = fopen(argv[1], "rb"); if (!in) { perror(argv[1]); return 2; } static char text[1 << 16]; text[0] = '\n'; text[1 + fread(text + 1, 1, sizeof text - 2, in)] = 0; fclose(in);
     #define GET(k, d) S.k = num(text, #k, d)
-    GET(dp, .1); GET(lx, 10); GET(ly, 5); GET(c0, 40); GET(cfl, .9); GET(alpha, .01); GET(cs, .15); GET(delta, .1); GET(even, 4); GET(end, 10); GET(frame, 1); GET(film0, 1e9); GET(film1, 1e9); GET(film, .04); GET(mean0, 1e9); GET(q, 0); GET(ramp, 3); GET(ks_rock, .03); GET(ks_gravel, .08); GET(d50, .032); GET(crit, .05); GET(feed, 0); GET(cd, 1); GET(cl, .3); GET(grip, 1.2); GET(bed0, 0); S.threads = num(text, "threads", 0); S.moving = num(text, "moving", 1);
+    GET(dp, .1); GET(lx, 10); GET(ly, 5); GET(c0, 40); GET(cfl, .9); GET(alpha, .01); GET(cs, .15); GET(delta, .1); GET(even, 4); GET(end, 10); GET(frame, 1); GET(film0, 1e9); GET(film1, 1e9); GET(film, .04); GET(mean0, 1e9); GET(q, 0); GET(ramp, 3); GET(ks_rock, .03); GET(ks_gravel, .08); GET(d50, .032); GET(crit, .05); GET(feed, 0); GET(cd, 1); GET(cl, .3); GET(grip, 1.2); GET(bed0, 0); GET(base, 0); S.threads = num(text, "threads", 0); S.moving = num(text, "moving", 1);
     S.slot[0] = num(text, "slot_y0", 0); S.slot[1] = num(text, "slot_y1", 0); S.slot[2] = num(text, "slot_z0", 0); S.slot[3] = num(text, "slot_z1", 0); double tilt = num(text, "push", 0); if (S.threads) omp_set_num_threads(S.threads);
     char path[4096]; const double r = S.dp; h = 1.3 * r; cs2 = S.c0 * S.c0; skin = .4 * r;
     in = fopen(argv[2], "rb"); int32_t gg[2]; float gef; if (!in || fread(gg, 4, 2, in) != 2 || fread(&gef, 4, 1, in) != 1) return 3; gx = gg[0]; gy = gg[1]; ge = gef; const int N = gx * gy; rock = malloc(N * 4); grav = malloc(N * 4); grav0 = malloc(N * 4); top = malloc(N * 4); move_ = calloc(N, 4); cover = calloc(N, 4); float *level = malloc(N * 4);
@@ -216,8 +216,8 @@ int main(int argc, char **argv) {
     /* water at the start: up to the given level, evenly packed */
     int count = 0; for (int pass = 0; pass < 2; pass++) { if (pass) { cap = count * 1.3 + num(text, "room", 60) / (r * r * r) + 1000; for (int k = 0; k < FIELDS; k++) { f[k] = calloc(cap + 16, 4); o_[k] = calloc(cap + 16, 4); } R **more[] = { &ax, &ay, &az, &dd, &full, &vol, &hx, &hy, &hz }; for (int k = 0; k < 9; k++) *more[k] = calloc(cap + 16, 4); cell = malloc((size_t)(cap > capb ? cap : capb) * 4); nf = malloc(cap * 4); nw = malloc(cap * 4); lf = malloc((size_t)cap * sizeof *lf); lw = malloc((size_t)cap * sizeof *lw); }
         for (int i = 0; i < (int)(S.lx / r); i++) for (int j = 0; j < (int)(S.ly / r); j++) { double x = (i + .5) * r, y = (j + .5) * r, g = ground(x, y, 0, 0, 0), l = level[gcell(x, y)]; for (double z = g + .5 * r; z < l; z += r) { if (pass) { inlevel = l; add(x, y, z, 0, 0); } else count++; } } }
-    const double area = (S.slot[1] - S.slot[0]) * (S.slot[3] - S.slot[2]); const int feeding = S.q > 0 && area > 0; if (feeding) { inlevel = surf(.3, 1.5); for (int k = 0; k < 4; k++) slot_layer(-(k + .5) * r, 0); }
-    bx = ceil(S.lx / r); by = ceil(S.ly / r); size_t B = bx * by; ub = calloc(B, 8); vb = calloc(B, 8); cnt = calloc(B, 8); double *md = calloc(B, 8), *mu = calloc(B, 8), *mv = calloc(B, 8), *mt = calloc(B, 8), *ms = calloc(B, 8), meant = 0;
+    bx = ceil(S.lx / r); by = ceil(S.ly / r); const double area = (S.slot[1] - S.slot[0]) * (S.slot[3] - S.slot[2]); const int feeding = S.q > 0 && area > 0; if (feeding) { inlevel = surf(.3, 1.5); for (int k = 0; k < 4; k++) slot_layer(-(k + .5) * r, 0); }
+    const size_t B = bx * by; ub = calloc(B, 8); vb = calloc(B, 8); cnt = calloc(B, 8); double *md = calloc(B, 8), *mu = calloc(B, 8), *mv = calloc(B, 8), *mt = calloc(B, 8), *ms = calloc(B, 8), meant = 0;
     snprintf(path, 4096, "%s.frames", argv[4]); FILE *fr = fopen(path, "wb"); snprintf(path, 4096, "%s.log", argv[4]); FILE *lg = fopen(path, "w"); if (!fr || !lg) return 3; { int32_t a[3] = { gx, gy, m_ }; fwrite(a, 4, 3, fr); for (int k = 0; k < m_; k++) { float d = cd_[k]; fwrite(&d, 4, 1, fr); } } fprintf(lg, "# t inflow outflow water inlevel umax gravel moved cobbles_moved gone\n");
     walls(); double t = 0, moved = 1e9, nextf = 0, nextl = 0, nextw = .25, clock_ = omp_get_wtime(); long step = 0; double umax = 0, outq = 0, inq = 0; long out0 = 0, in0 = 0; double tl0 = 0; printf("%d water grains, %d rock grains, %d cobbles\n", n, nb, m_); fflush(stdout);
     while (t < S.end - 1e-9) {
@@ -228,7 +228,8 @@ int main(int argc, char **argv) {
             #pragma omp parallel for
             for (int i = 0; i < n; i++) vol[i] = RHO * r * r * r / f[D][i];
             lists(); moved = 0; }
-        if (t >= nextf) { save(fr, t); nextf = t >= S.film0 && t < S.film1 ? t + S.film : fmin(nextf + S.frame, t < S.film0 ? S.film0 : 1e18); }
+        static int based; if (!based && t >= S.base) { based = 1; for (int k = 0; k < m_; k++) memcpy(c0_[k], c_[k], 24); memcpy(grav0, grav, N * 4); memset(move_, 0, N * 4); }       /* stones and gravel have found their places: count from here */
+        if (t >= nextf) { save(fr, t); nextf = t >= S.film0 && t < S.film1 ? t + S.film : t < S.film0 ? fmin(t + S.frame, S.film0) : t + S.frame; }
         forces(); double a2 = 0; umax = 0;
         #pragma omp parallel for reduction(max:umax, a2)
         for (int i = 0; i < n; i++) { umax = fmax(umax, f[U][i]*f[U][i] + f[V][i]*f[V][i] + f[W][i]*f[W][i]); a2 = fmax(a2, ax[i]*ax[i] + ay[i]*ay[i] + az[i]*az[i]); } umax = sqrt(umax);
