@@ -21,6 +21,9 @@ and shoaling, all set up in the desktop app. See the [vessel solver guide](docs/
 **Experimental:** shoaling and scour from working lock gates alone, by moving water particles (SPH).
 See the [SPH lock guide](docs/lock-sph.md).
 
+**Experimental:** a steep bedrock step-pool creek with gravel and rolling cobbles, also by SPH.
+See the [creek guide](docs/creek-sph.md).
+
 **Experimental:** two-dimensional river flow and sand, with a first model of the
 [Bonnet Carré Spillway](docs/bonnet-carre.md), with a [3D close-up of the bank and weir](docs/bonnet-carre-3d.md).
 

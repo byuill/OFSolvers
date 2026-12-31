@@ -27,7 +27,17 @@ Everything comes from one `seed`, so the same settings give the same creek, and 
 
 ## Results
 
-RESULTS
+Each run is 48 seconds of flow; the averages are over the last 15.
+
+| Flow | Average depth | Wetted width | Average speed | Fastest water | Cobbles moved |
+| --- | --- | --- | --- | --- | --- |
+| 2 m³/s | 0.48 m | 7.7 m | 0.59 m/s | 3.6 m/s | 44 of 2,200 (2%) |
+| 2.5 m³/s | 0.50 m | 7.8 m | 0.68 m/s | 3.6 m/s | 66 (3%) |
+| 3 m³/s | 0.53 m | 8.0 m | 0.76 m/s | 3.6 m/s | 78 (3.5%) |
+
+- **More flow mostly means faster water, not deeper water.** From 2 to 3 m³/s, speed rises 30% and depth 11%.
+- **The bed is stable at these flows.** Only a few cobbles in every hundred move, and about 0.1% of the gravel leaves. The ones that move sit where water plunges off a step.
+- **Most of the drop is spent at the steps.** Water falls fast over them (up to 3.6 m/s) and slows in the pools.
 
 ![Depth, speed, gravel and cobbles at 2.5 m3/s](images/creek-sph.png)
 
@@ -38,10 +48,10 @@ RESULTS
 | Plain flume at 5%, 0.5 m²/s | depth 0.177 m and speed 2.94 m/s, against 0.171 and 2.92 by the log law (6 cm particles) |
 | Same flume with the friction switched off | energy lost to numerics is under 1 cm per metre |
 | When cobbles start to move | Shields number near 0.05: 5% move at 0.043, all at 0.056 (10 cm stones) |
-| Average speed in the creek | CHECKSPEED |
-| Water in and water out | CHECKFLOW |
+| Average speed in the creek | 0.59, 0.68 and 0.76 m/s at 2, 2.5 and 3 m³/s, against 0.62, 0.71 and 0.79 by a field formula |
+| Water in and water out | about 14% more leaves than enters, because the pools were started a little too full and are still draining |
 
-The field formula is [Comiti and others (2007)](https://www.umt.edu/wilcox/documents/publications/comiti-etal2007-jhydrol.pdf), fitted to step-pool creeks. It uses the size that 84% of the bed is finer than, which here is about CHECKD84 m because of the boulders.
+The field formula is [Comiti and others (2007)](https://www.umt.edu/wilcox/documents/publications/comiti-etal2007-jhydrol.pdf), fitted to step-pool creeks. It uses the size that 84% of the bed is finer than, which here is about 0.89 m because of the boulders.
 
 `tests/test_creek_sph.py` repeats the flume and cobble checks.
 
