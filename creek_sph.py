@@ -29,7 +29,7 @@ DEFAULT = dict(
     gravel=dict(thickness=.09, most=.3, d50=.032, critical=.05, feed=0.),
     cobbles=dict(number=2200, size=[.09, .26], middle=.13, drag=1., lift=.3, grip=1.2),
     water=dict(rock_roughness=.03, gravel_roughness=.08),
-    time=dict(settle=8., loose=4., run=32., film=0., frame=1.))
+    time=dict(settle=8., loose=4., run=40., film=0., frame=1.))
 
 
 def merge(a, b):
@@ -146,7 +146,7 @@ def terrain(c, e=.05):
     ground = z + gravel; coarse = ground[::2, ::2]; pond = fill(coarse, 2 * e); level = np.kron(np.where(pond > coarse + .05, pond, -99.), np.ones((2, 2)))[:nx, :ny]; level = np.where(level > ground + .03, level, -99.)
     # start near running level: the pools raised by the head that carries the flow over a step, and spread to what that floods
     from scipy.ndimage import distance_transform_edt
-    away, near = distance_transform_edt(level < -90, return_indices=True); head = 2. * ((c['flow'] / (.85 * k['width'])) ** 2 / 9.81) ** (1 / 3); raised = level[near[0], near[1]] + head; level = np.where((away * e < 1.6) & (raised > ground + .04) & (raised < bed[:, None] + 1.7), raised, -99.)
+    away, near = distance_transform_edt(level < -90, return_indices=True); head = 1.7 * ((c['flow'] / (.85 * k['width'])) ** 2 / 9.81) ** (1 / 3); raised = level[near[0], near[1]] + head; level = np.where((away * e < 1.6) & (raised > ground + .04) & (raised < bed[:, None] + 1.7), raised, -99.)
     # cobbles: mostly on the gravel
     stone = []; want = Q['number']; cell = {}; tries = 0; chance = np.clip(gravel / .06, 0, 1) + .06 * (a < 1.2); cg = np.gradient(gaussian_filter(ground, 1), e)
     while len(stone) < want and tries < want * 60:
@@ -228,7 +228,7 @@ def result(folder):
 
 def summary(folder):
     folder = Path(folder); d = result(folder); c = d['case']; r = c['size']; t = np.load(folder / 'terrain.npz'); log = d['log']; late = log[log[:, 0] > log[-1, 0] - min(c['time']['run'] - c['time']['loose'], 15)]; k = (d['x'] > 6) & (d['x'] < c['channel']['length'] - 1.5); wet = d['depth'] > .03
-    area = float((d['depth'] * r)[k].sum(1).mean()); speed = c['flow'] / area; width = float((wet * r)[k].sum(1).mean()); q = c['flow'] / width; out = dict(flow_in=float(late[:, 1].mean()), flow_out=float(late[:, 2].mean()), speed=speed, width=width, depth=area / width, d84=float(t['d84']), gravel_start=float(log[0, 6]), gravel_end=float(log[-1, 6]), gravel_gone=float(log[-1, 9]), cobbles=int(len(t['cobbles'])), cobbles_moved=int(log[-1, 8]), fastest=float(d['speed'][k][wet[k]].max()), deepest=float(d['depth'][k].max()))
+    area = float((d['depth'] * r)[k].sum(1).mean()); passing = float(late[:, 1:3].mean()); speed = passing / area; width = float((wet * r)[k].sum(1).mean()); q = passing / width; out = dict(flow_in=float(late[:, 1].mean()), flow_out=float(late[:, 2].mean()), speed=speed, width=width, depth=area / width, d84=float(t['d84']), gravel_start=float(log[0, 6]), gravel_end=float(log[-1, 6]), gravel_gone=float(log[-1, 9]), cobbles=int(len(t['cobbles'])), cobbles_moved=int(log[-1, 8]), fastest=float(d['speed'][k][wet[k]].max()), deepest=float(d['depth'][k].max()))
     if out['d84'] == out['d84']:
         D = out['d84']; out['field_speed'] = float(.92 * (q / (9.81 * D ** 3) ** .5) ** .66 * (9.81 * D) ** .5)
     (folder / 'results.json').write_text(json.dumps(out, indent=1)); return out
