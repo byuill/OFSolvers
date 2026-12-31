@@ -285,6 +285,8 @@ static void rest(double T, double tail) {
         before[0] += f[MUD][i]; before[1] += f[SAND][i]; mu_[c] += v * f[U][i]; mv_[c] += v * f[V][i]; mm_[c] += v; }
     for (int c = 0; c < bx * by; c++) if (mm_[c] > 0) { int a = c / by / each; a = a < nx ? a : nx - 1; sw[a] += (mu_[c] * mu_[c] + mv_[c] * mv_[c]) / mm_[c]; sv[a] += mm_[c]; }
     for (int i = 0; i < nx; i++) { sw[i] = sv[i] > 0 ? sqrt(sw[i] / sv[i]) : 0; for (int k = 0; k < LAYERS * 2; k++) { double v = room_[i * LAYERS + k / 2]; C[i * LAYERS * 2 + k] = v > 0 ? C[i * LAYERS * 2 + k] / v : k > 1 ? C[i * LAYERS * 2 + k - 2] : 0; } }
+    for (int i = 0; i < nx; i++) { double full_ = 0; for (int k = 0; k < LAYERS; k++) full_ += room_[i * LAYERS + k]; if (full_ > .4 * B[i] * dx * H[i]) continue;      /* behind an end wall that has moved in there is no water */
+        for (int k = 0; k < LAYERS * 2; k++) C[i * LAYERS * 2 + k] = 0; shut[i] = 1; if (i) shut[i - 1] = 1; }
     double held[2] = {0, 0}; for (int i = 0; i < nx; i++) for (int k = 0; k < LAYERS; k++) for (int s = 0; s < 2; s++) held[s] += C[(i * LAYERS + k) * 2 + s] * B[i] * dx * H[i] / LAYERS;
     creep(nx, dx, B, H, shut, T, tail, C, sw, down);
     double part[2]; for (int s = 0; s < 2; s++) part[s] = held[s] > 0 ? before[s] / held[s] : 0;                                        /* the small model's mud set to what the grains hold, to the gram */
