@@ -147,6 +147,8 @@ static void surface(void) {
     /* a still-water level that varies gently along the lock: the lowest level within 3 m, then smoothed, then followed in time */
     static double *raw, *low; static int begun; int w = lround(3 / S.dp); if (!raw) { raw = malloc(bx * 8); low = malloc(bx * 8); line_ = malloc(bx * 4); lean_ = malloc(bx * 4); }
     for (int i = 0; i < bx; i++) { double s = 0; int m = 0; for (int j = 0; j < by; j++) if (wetbed[i * by + j] && top_[i * by + j] > S.floor + 2 * S.dp) { s += top_[i * by + j]; m++; } raw[i] = m ? s / m : 1e9; }
+    int one = 0, last = bx - 1; double inner = S.xa + fmax(wallpos[0], 0) + 2 * S.dp, outer = S.xb + fmin(wallpos[1], 0) - 2 * S.dp; while (one < last && S.xa + one * S.dp < inner - 1e-6) one++; while (last > one && S.xa + (last + 1) * S.dp > outer + 1e-6) last--;
+    for (int i = 0; i < bx; i++) if (i < one || i > last) raw[i] = raw[i < one ? one : last];                                   /* columns the end walls have swept, or touch, say nothing */
     for (int i = 0; i < bx; i++) { low[i] = 1e9; for (int k = i - w; k <= i + w; k++) if (k >= 0 && k < bx) low[i] = fmin(low[i], raw[k]); if (low[i] > 1e8) low[i] = fmin(S.level[0], S.level[2]); }
     for (int i = 0; i < bx; i++) { double s = 0; int m = 0; for (int k = i - w; k <= i + w; k++) if (k >= 0 && k < bx) { s += low[k]; m++; } line_[i] = begun ? line_[i] + .15 * (s / m - line_[i]) : s / m; } begun = 1;
     for (int i = 0; i < bx; i++) lean_[i] = i + 1 < bx ? (line_[i + 1] - line_[i]) / S.dp : 0;

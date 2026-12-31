@@ -101,7 +101,7 @@ Choose **Lock gates: shoaling and scour** to see what working the gates does to 
 | Mud and sand | Mud and sand in the canal, how fast they settle, and how easily the bed gives way |
 | Run | Particle size, and how many lockages to stand for |
 
-The line under the pages says how long a run will take. **Carry on a stopped run** keeps the stages already done.
+The line under the pages says how long a run will take. **Quick estimate** gives the shoaling for shorter and longer waits in seconds, without the jets. **Carry on a stopped run** keeps the stages already done.
 **Show results** draws the bed change, and the slider steps through the stages. It needs `gcc`. See the
 [SPH lock guide](docs/lock-sph.md) for checks and limits.
 

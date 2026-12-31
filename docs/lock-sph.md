@@ -1,6 +1,6 @@
 # Shoaling and scour from lock gates, with SPH
 
-Status, 30 December 2026. **Experimental**, and not compared with a real lock.
+Status, 31 December 2026. **Experimental**, and not compared with a real lock.
 
 This model answers one question: what does working the gates do to the bed? There is no vessel, no salt and no bank erosion. For those, use the
 [vessel and lock solver](vessel-solver.md).
@@ -9,7 +9,8 @@ SPH (smoothed particle hydrodynamics) follows moving particles of water instead 
 `applications/sph/lockSph.c`, written for this project. DualSPHysics was considered, but it has no suspended mud, so mud, sand and bed exchange would have had to be added to it.
 
 ```bash
-python lock_sph.py run tutorials/lockSph/sector-1m.json out --size 0.3333    # needs gcc; about 30 minutes on 2 cores, 6 with --size 0.5
+python lock_sph.py quick tutorials/lockSph/sector-1m.json                    # seconds: shoaling from the waits alone
+python lock_sph.py run tutorials/lockSph/sector-1m.json out --size 0.3333    # needs gcc; about 10 minutes on 2 cores, 2 with --size 0.5, 35 with 0.25
 python lock_sph.py draw out out.png
 python lock_sph.py movie out out.mp4
 python lock_sph.py run tutorials/lockSph/sector-chain.json chain --resume    # carry on a chain that was stopped
@@ -22,7 +23,8 @@ The desktop app has the same model on its **Lock gates: shoaling and scour** pag
 ## One lockage
 
 The upper gate opens and the chamber fills. The gate stands open, shuts, and the lower gate opens to empty the chamber. At each level there is a wait of 10 minutes.
-During a wait the water is taken as still, and mud simply sinks. That skips hours of computing.
+The particles sit out the waits, which skips hours of computing. A small layered model takes over (see [the waits](#the-waits)).
+The mud in the chamber's water at the start is worked out for a lock in routine use, so that each lockage starts as the last one did.
 
 | Case file | What changes |
 | --- | --- |
@@ -82,13 +84,36 @@ python lock_sph.py compare out of compare.png
 
 `tests/test_lock_sph.py` repeats the dam break, the settling and a filling on coarse particles.
 
+## The waits
+
+A gate stands open during each wait. Canal water with more mud in it is slightly heavier than the water in the chamber, so it creeps in along the bed while
+clearer water leaves above. The wait model follows this, averaged over the width, along with settling, mixing, and leftover swirl dying away.
+
+`quick` gives the shoaling for the 1 m test lock, in mm per lockage, without the jets:
+
+| Wait at each level | Settling only | With muddy water creeping in |
+| ---: | ---: | ---: |
+| 2 minutes | 0.05 | 0.05 |
+| 5 minutes | 0.10 | 0.11 |
+| 10 minutes | 0.16 | 0.20 |
+| 20 minutes | 0.23 | 0.41 |
+| 30 minutes | 0.27 | 0.63 |
+| 60 minutes | 0.33 | 1.24 |
+
+**Shutting the gates soon after a boat has passed is the strongest lever in this model.**
+
+The speed of the creep is tuned with one factor to the
+[lock exchange formula](https://libzsf.readthedocs.io/en/latest/theory/processes_and_definitions.html) used for salt in sea locks. That formula was made for salt,
+where the difference in weight is far larger than for a little mud. Wind, boats and small currents may swamp such a weak flow in a real lock.
+
 ## How the water is pushed
 
-Plain SPH lost the jet within about 10 m, because the big still-water pressure made the particles jostle and that ate the jet's energy. Three things win part of it back, though the jet still falls short (see the checks):
+Plain SPH lost the jet within about 10 m, and eddies froze within 25 s of the filling. The big still-water pressure made the particles jostle and lock together. These changes cure most of it:
 
-- Below the surface, the still-water part of the pressure is left out, along with the gravity it balances. A metre's worth is kept, or the water goes slack and levels drift.
+- Below the surface, the still-water part of the pressure is left out, along with the gravity it balances. It follows the local water level. Half a metre's worth is kept.
 - Particles are nudged towards even spacing by moving them, without changing their speed.
-- Gates are sheets with no thickness, so opening and shutting them no longer pushes water about.
+- Density follows how closely the particles are really packed, so water cannot go slack.
+- Gates are sheets with no thickness, so opening and shutting them does not push water about.
 
 ## Settings
 
@@ -99,6 +124,7 @@ Plain SPH lost the jet within about 10 m, because the big still-water pressure m
 | `gate` | `sector` or `lift` | `sector` |
 | `sediment.mud`, `sand` | kg/m³ in the canal [astern, ahead] | [0.2, 0.2], [0, 0] |
 | `sediment.mud_settling` | m/s | 0.0005 |
+| `sediment.chamber` | mud in the chamber's water at the start, kg/m³ | worked out for routine use |
 | `sediment.fresh_moves`, `native_moves` | shear that starts to lift soft mud and firm ground, Pa | 0.15, 0.6 |
 | `sediment.apron`, `soft` | hard floor past the lock, and soft mud at the start, m | 5, 0.05 |
 | `stages` | lockages each run stands for | [1] |
@@ -109,10 +135,10 @@ Plain SPH lost the jet within about 10 m, because the big still-water pressure m
 - One lock size has been tried, and it is a test lock, not a real one.
 - Openings under about four particles are poorly resolved. Valves in the gates were tried and left out for this reason.
 - Gates slide sideways instead of swinging, and have no thickness.
-- Jets still die out a little early (see the checks), so scour far from the gate is on the low side.
+- Jets still come out a little short (see the checks), most of all with coarse particles, because the first narrow opening is only a few particles wide.
 - With a 1 m difference the lower jet runs to the end of the modelled canal. Raise `approach` in `lock` to see all of it, as `sector-chain.json` does.
-- Levels can stand up to 0.06 m off after a lockage.
+- Levels can stand up to 0.08 m off after a lockage.
 - The two leaves mirror each other, so the jet cannot swing to one side.
-- During waits, leftover currents, density currents from muddy water and passing vessels are left out. These would stir up mud, so shoaling may be too high.
+- Passing vessels and wind are left out of the waits. They would stir up mud.
 - Settled mud does not harden with time. Sand inside firm mud comes out only as the mud does.
 - In a chain, each run stands for many lockages, stretched in a straight line until the next run. The last 5 m of canal are not reliable, because the moving end wall sweeps up mud there.

@@ -45,6 +45,7 @@ def test_chamber_fills_through_an_opening_gate(tmp_path):
     case = L.load(HERE / 'tutorials/lockSph/sector-gates.json'); g, before, after, log = go(tmp_path, case, .5, 34.); at = lambda t, k: log[np.argmin(abs(log[:, 0] - t)), k]
     assert abs(at(6, 4)) < .03 and at(33, 4) == pytest.approx(.5, abs=.08) and np.abs(log[:, 3]).max() < .06 and 8 < np.convolve(log[:, 7], np.ones(6) / 6)[:-6].max() < 25
     assert log[-1, 10] > 0 and abs(L.balance(tmp_path / 'a.log')['mud_error']) < .01     # the jet lifts mud, and all of it is accounted for
+    w = [q for q in L.frames(tmp_path) if q[0] > 33.5][-1][3]; far = (w[:, 0] > 31) & (w[:, 0] < 39); assert abs(w[far & (w[:, 1] < -3), 2].mean() - w[far & (w[:, 1] > -1), 2].mean()) < .12          # the canal runs evenly, with no roll by the moving end
 
 
 def test_cases_load_and_grids_fit():
