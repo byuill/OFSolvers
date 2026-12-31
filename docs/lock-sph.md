@@ -53,9 +53,9 @@ During a wait the water is taken as still, and mud simply sinks. That skips hour
 
 **Many lockages.** `sector-chain.json` runs five lockages with a changing bed, each standing for a longer stretch, 631 in all. That is six weeks at 15 a day:
 
-- The chamber gains 14 cm on average, and up to 29 cm in ridges beside the jet, 13 m inside the upper gate.
+- The chamber gains 14 cm on average, and up to 31 cm in ridges beside the jet, 18 m inside the upper gate.
 - The jets sweep their strip down to the hard floor within about 100 lockages and keep most of it clear.
-- Past the apron, the lower gate's jet takes the soft mud and about 2 to 3 cm of the firm ground.
+- Past the apron, the lower gate's jet takes the soft mud and then digs into the firm ground, 12 cm down on average and 20 cm at most.
 
 ![Bed change after 631 lockages](images/lock-sph-chain.png)
 
@@ -115,4 +115,4 @@ Plain SPH lost the jet within about 10 m, because the big still-water pressure m
 - The two leaves mirror each other, so the jet cannot swing to one side.
 - During waits, leftover currents, density currents from muddy water and passing vessels are left out. These would stir up mud, so shoaling may be too high.
 - Settled mud does not harden with time. Sand inside firm mud comes out only as the mud does.
-- In a chain, each run stands for many lockages, stretched in a straight line until the next run.
+- In a chain, each run stands for many lockages, stretched in a straight line until the next run. The last 5 m of canal are not reliable, because the moving end wall sweeps up mud there.
