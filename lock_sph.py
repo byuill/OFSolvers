@@ -258,7 +258,7 @@ def draw(folder, figure, stage=None):
     for a, title, unit, lines in ((ax[-2], 'Water level', 'm', ((3, 'canal astern'), (4, 'chamber'), (5, 'canal ahead'))), (ax[-1], 'Flow through each gate', 'm³/s', ((6, 'gate astern'), (7, 'gate ahead')))):
         for (k, name), c in zip(lines, ('#00b894', '#257de0', '#f47230') if len(lines) > 2 else ('#00b894', '#f47230')):
             a.plot(t, log[:, k] if len(lines) > 2 else np.convolve(log[:, k], np.ones(5) / 5, 'same'), label=name, color=c, lw=2)
-        a.set_title(title, loc='left'); a.set_ylabel(unit); a.legend(frameon=False, ncol=3, loc='lower right', bbox_to_anchor=(1, .98), borderaxespad=0); a.spines[['top', 'right']].set_visible(False); a.grid(axis='y', color='#e4e4e4', lw=.8); a.set_axisbelow(True)
+        a.set_title(title, loc='left', fontsize=None if figure.get_figwidth() > 8 else 10); a.set_ylabel(unit); a.legend(frameon=False, ncol=3, loc='lower right', bbox_to_anchor=(1, .98), borderaxespad=0, **({} if figure.get_figwidth() > 8 else dict(fontsize=8, handlelength=1, columnspacing=.8, handletextpad=.4))); a.spines[['top', 'right']].set_visible(False); a.grid(axis='y', color='#e4e4e4', lw=.8); a.set_axisbelow(True)
     ax[-1].set_xlabel('seconds, waits left out'); figure.suptitle(case['name'])
 
 
