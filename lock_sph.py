@@ -212,7 +212,7 @@ def sketch(case, g, figure):
     cut.fill_between([-g.end, g.gate], k['floor'], low, color=blue, lw=0); cut.fill_between([g.gate, g.end], k['floor'], high, color=blue, lw=0); cut.fill_between([-g.end, g.end], k['floor'] - max(s['loose'], .5), k['floor'], color=firm, lw=0); cut.fill_between([-far, far], k['floor'] - max(s['loose'], .5), k['floor'], color='#8d8a83', lw=0); _walls(cut, case, g, plan=False); cut.set(xlim=(-g.end, g.end), xlabel='m along the lock', ylabel='height, m', title='Along the middle at the start (stretched upright)')
     for name, rows, c in (('higher gate', t['ahead'], '#5b8f6a'), ('lower gate', t['astern'], '#1f5fa8')):
         when.plot([a for a, _ in rows] + [t['end']], [100 * b for _, b in rows] + [100 * rows[-1][1]], color=c, label=name)
-    [when.axvline(a, color='#d9691e', ls=':', lw=1.2) for a, w in t['hold'] if w]; when.set(xlabel='seconds of moving water; dotted lines are the waits', ylabel='open, %', title='Gate timetable', ylim=(-4, 108)); when.legend(frameon=False, fontsize=8, loc='upper center', ncol=2)
+    [when.axvline(a, color='#d9691e', ls=':', lw=1.2) for a, *_ in t['hold']]; when.set(xlabel='seconds of moving water; dotted lines are the waits', ylabel='open, %', title='Gate timetable', ylim=(-4, 108)); when.legend(frameon=False, fontsize=8, loc='upper center', ncol=2)
 
 
 def words(folder, stage=None):
@@ -261,7 +261,7 @@ def compare(folder, other, figure, times=(12, 18, 24)):
 def movie(folder, output, stage=0, fps=12, until=None):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); g = Grid(case, case['size']); y = np.r_[-g.y[::-1], g.y]; k = case['lock']; t = timetable(case); hold = [a for a, w in t['hold'] if w]; f = Figure(figsize=(12.8, 7.2), dpi=100, layout='constrained'); canvas = FigureCanvasAgg(f); part = Path(output).with_suffix('.part.mp4'); ax = f.subplots(3, 1, height_ratios=[1.3, 1, 1.3]); bars = False; first = None; peak = max(float(np.hypot(l[..., 2], l[..., 3]).max()) for _, _, l, _ in frames(folder, stage)); ends = np.load(folder / f'stage{stage}.npz')['one'] * 1000; lim = max(float(np.percentile(abs(ends[g.wet]), 99.5)), 1e-3)
+    folder = Path(folder); case = json.loads((folder / 'case.json').read_text()); g = Grid(case, case['size']); y = np.r_[-g.y[::-1], g.y]; k = case['lock']; t = timetable(case); hold = [a for a, *_ in t['hold']]; f = Figure(figsize=(12.8, 7.2), dpi=100, layout='constrained'); canvas = FigureCanvasAgg(f); part = Path(output).with_suffix('.part.mp4'); ax = f.subplots(3, 1, height_ratios=[1.3, 1, 1.3]); bars = False; first = None; peak = max(float(np.hypot(l[..., 2], l[..., 3]).max()) for _, _, l, _ in frames(folder, stage)); ends = np.load(folder / f'stage{stage}.npz')['one'] * 1000; lim = max(float(np.percentile(abs(ends[g.wet]), 99.5)), 1e-3)
     from matplotlib.cm import ScalarMappable
     from matplotlib.colors import Normalize, SymLogNorm
     top = max(case['sediment']['mud']) * 1.5 + 1e-6; norms = Normalize(0, .8 * peak), Normalize(0, top), SymLogNorm(lim / 30, vmin=-lim, vmax=lim, base=10); maps = 'viridis', 'YlOrBr', 'BrBG_r'
